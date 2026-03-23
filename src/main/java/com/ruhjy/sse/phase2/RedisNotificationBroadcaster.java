@@ -10,6 +10,8 @@ import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Redis Pub/Sub을 통해 알림을 인스턴스 간에 브로드캐스트한다.
@@ -25,6 +27,7 @@ import jakarta.annotation.PostConstruct;
 @Component
 public class RedisNotificationBroadcaster implements MessageListener {
 
+    private static final Logger log = LoggerFactory.getLogger(RedisNotificationBroadcaster.class);
     private static final String CHANNEL = "notifications";
 
     private final StringRedisTemplate redisTemplate;
@@ -52,6 +55,7 @@ public class RedisNotificationBroadcaster implements MessageListener {
     public void publish(Notification notification) {
         try {
             String json = objectMapper.writeValueAsString(notification);
+            log.info("Redis에 발행: {}", json);
             redisTemplate.convertAndSend(CHANNEL, json);
         } catch (JsonProcessingException e) {
             throw new RuntimeException("알림 직렬화 실패", e);
@@ -63,10 +67,13 @@ public class RedisNotificationBroadcaster implements MessageListener {
     public void onMessage(Message message, byte[] pattern) {
         try {
             String json = new String(message.getBody());
+            log.info("Redis에서 수신: {}", json);
             Notification notification = objectMapper.readValue(json, Notification.class);
+            log.info("userId={} 에게 SSE 전송 시도, emitter 존재: {}",
+                    notification.userId(), connectionManager.get(notification.userId()) != null);
             connectionManager.send(notification.userId(), notification);
         } catch (JsonProcessingException e) {
-            // 역직렬화 실패 시 무시 (잘못된 메시지)
+            log.error("역직렬화 실패", e);
         }
     }
 }

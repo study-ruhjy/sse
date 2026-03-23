@@ -19,10 +19,23 @@ class SseConnectionManagerTest {
     void registerAndRemoveEmitter() {
         SseEmitter emitter = new SseEmitter();
         manager.register("user-1", emitter);
-        assertThat(manager.get("user-1")).isEqualTo(emitter);
+        assertThat(manager.get("user-1")).containsExactly(emitter);
 
-        manager.remove("user-1");
+        manager.remove("user-1", emitter);
         assertThat(manager.get("user-1")).isNull();
+    }
+
+    @Test
+    void multipleEmittersPerUser() {
+        SseEmitter emitter1 = new SseEmitter();
+        SseEmitter emitter2 = new SseEmitter();
+        manager.register("user-1", emitter1);
+        manager.register("user-1", emitter2);
+        assertThat(manager.get("user-1")).containsExactly(emitter1, emitter2);
+
+        // 하나만 제거해도 다른 하나는 유지
+        manager.remove("user-1", emitter1);
+        assertThat(manager.get("user-1")).containsExactly(emitter2);
     }
 
     @Test

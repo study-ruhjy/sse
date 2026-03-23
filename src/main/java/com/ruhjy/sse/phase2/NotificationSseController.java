@@ -29,10 +29,11 @@ public class NotificationSseController {
     public SseEmitter connect(@RequestParam String userId) {
         SseEmitter emitter = new SseEmitter(300_000L);
 
-        // 연결 종료 시 manager에서 제거하여 메모리 누수 방지
-        emitter.onCompletion(() -> connectionManager.remove(userId));
-        emitter.onTimeout(() -> connectionManager.remove(userId));
-        emitter.onError(e -> connectionManager.remove(userId));
+        // 연결 종료 시 manager에서 이 emitter만 제거하여 메모리 누수 방지
+        // (같은 userId의 다른 연결은 유지)
+        emitter.onCompletion(() -> connectionManager.remove(userId, emitter));
+        emitter.onTimeout(() -> connectionManager.remove(userId, emitter));
+        emitter.onError(e -> connectionManager.remove(userId, emitter));
 
         connectionManager.register(userId, emitter);
         return emitter;
