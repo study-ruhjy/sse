@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SSE Phase 1 - Clock & Counter</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f5; padding: 20px; }
+        h1 { text-align: center; margin-bottom: 20px; color: #333; }
+        .container { display: flex; gap: 20px; max-width: 900px; margin: 0 auto; }
+        .card { flex: 1; background: #fff; border-radius: 8px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        .card h2 { margin-bottom: 12px; color: #444; }
+        .status { display: inline-block; padding: 4px 10px; border-radius: 12px; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+        .status.connecting { background: #fff3cd; color: #856404; }
+        .status.open { background: #d4edda; color: #155724; }
+        .status.closed { background: #f8d7da; color: #721c24; }
+        .buttons { margin-bottom: 12px; }
+        .buttons button { padding: 6px 16px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; margin-right: 8px; }
+        .btn-connect { background: #28a745; color: #fff; }
+        .btn-connect:disabled { background: #94d3a2; cursor: default; }
+        .btn-disconnect { background: #dc3545; color: #fff; }
+        .btn-disconnect:disabled { background: #e4868e; cursor: default; }
+        .events { max-height: 400px; overflow-y: auto; border: 1px solid #e0e0e0; border-radius: 4px; padding: 8px; font-family: monospace; font-size: 14px; }
+        .events div { padding: 4px 0; border-bottom: 1px solid #f0f0f0; }
+        .events div:last-child { border-bottom: none; }
+    </style>
+</head>
+<body>
+    <h1>SSE Phase 1: Clock & Counter</h1>
+
+    <!-- clock과 counter 두 개의 카드를 나란히 배치 -->
+    <div class="container">
+
+        <!-- Clock 카드: 서버에서 1초마다 보내는 현재 시각을 표시 -->
+        <div class="card">
+            <h2>Clock</h2>
+            <span id="clock-status" class="status closed">CLOSED</span>
+            <div class="buttons">
+                <button id="clock-connect" class="btn-connect" onclick="connect('clock')">Connect</button>
+                <button id="clock-disconnect" class="btn-disconnect" onclick="disconnect('clock')" disabled>Disconnect</button>
+            </div>
+            <div id="clock-events" class="events"></div>
+        </div>
+
+        <!-- Counter 카드: 서버에서 1초마다 보내는 증가하는 숫자를 표시 -->
+        <div class="card">
+            <h2>Counter</h2>
+            <span id="counter-status" class="status closed">CLOSED</span>
+            <div class="buttons">
+                <button id="counter-connect" class="btn-connect" onclick="connect('counter')">Connect</button>
+                <button id="counter-disconnect" class="btn-disconnect" onclick="disconnect('counter')" disabled>Disconnect</button>
+            </div>
+            <div id="counter-events" class="events"></div>
+        </div>
+    </div>
+
+    <script>
+        // 각 타입(clock, counter)별 EventSource 인스턴스를 저장
+        const sources = {};
+
+        /**
+         * 연결 상태 배지와 버튼 활성화 상태를 업데이트한다.
+         * state: 'CONNECTING' | 'OPEN' | 'CLOSED'
+         */
+        function updateStatus(type, state) {
+            const el = document.getElementById(type + '-status');
+            el.textContent = state;
+            el.className = 'status ' + state.toLowerCase();
+
+            const connectBtn = document.getElementById(type + '-connect');
+            const disconnectBtn = document.getElementById(type + '-disconnect');
+            connectBtn.disabled = (state !== 'CLOSED');
+            disconnectBtn.disabled = (state === 'CLOSED');
+        }
+
+        /**
+         * 수신한 이벤트를 리스트 맨 위에 추가한다.
+         * 최대 100개까지만 유지하여 메모리 사용을 제한한다.
+         */
+        function addEvent(type, data) {
+            const container = document.getElementById(type + '-events');
+            const div = document.createElement('div');
+            div.textContent = data;
+            container.insertBefore(div, container.firstChild);
+
+            while (container.children.length > 100) {
+                container.removeChild(container.lastChild);
+            }
+        }
+
+        /**
+         * SSE 연결을 시작한다.
+         *
+         * EventSource는 브라우저 내장 API로, 서버의 text/event-stream 응답을 수신한다.
+         * - onopen: 연결 성공 시 호출
+         * - addEventListener(name, ...): 서버가 보낸 이벤트를 이름으로 구분하여 수신
+         * - onerror: 연결 에러/끊김 시 호출 (브라우저가 자동으로 재연결을 시도함)
+         */
+        function connect(type) {
+            if (sources[type]) return;
+
+            updateStatus(type, 'CONNECTING');
+            const es = new EventSource('/sse/' + type);
+            sources[type] = es;
+
+            // 서버에서 name("clock") 또는 name("counter")로 보낸 이벤트를 수신
+            es.addEventListener(type, function(e) {
+                addEvent(type, e.data);
+            });
+
+            es.onopen = function() {
+                updateStatus(type, 'OPEN');
+            };
+
+            // 연결이 끊기면 브라우저가 자동으로 재연결을 시도한다 (SSE 스펙 기본 동작).
+            // 여기서는 상태 배지만 업데이트한다.
+            es.onerror = function() {
+                if (es.readyState === EventSource.CLOSED) {
+                    // 완전히 종료됨 (재연결 안 함)
+                    updateStatus(type, 'CLOSED');
+                    sources[type] = null;
+                } else {
+                    // 재연결 시도 중 (CONNECTING 상태)
+                    updateStatus(type, 'CONNECTING');
+                }
+            };
+        }
+
+        /**
+         * SSE 연결을 수동으로 끊는다.
+         * close()를 호출하면 브라우저의 자동 재연결도 중단된다.
+         */
+        function disconnect(type) {
+            if (sources[type]) {
+                sources[type].close();
+                sources[type] = null;
+                updateStatus(type, 'CLOSED');
+            }
+        }
+    </script>
+</body>
+</html>
