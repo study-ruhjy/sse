@@ -27,7 +27,7 @@ SSE(Server-Sent Events) 학습용 사이드 프로젝트.
 
 - **Backend**: Spring Boot 3.5.12 + Java 21
 - **Frontend**: 순수 HTML + JavaScript (프레임워크 없음)
-- **Phase 2 추가 예정**: Redis (docker-compose)
+- **Phase 2**: Redis (docker-compose) + Spring Data Redis
 
 ---
 
@@ -36,18 +36,30 @@ SSE(Server-Sent Events) 학습용 사이드 프로젝트.
 ```
 sse/
 ├── build.gradle
+├── docker-compose.yml                       # Redis
 ├── src/main/java/com/ruhjy/sse/
-│   ├── SseApplication.java              # Spring Boot 메인 클래스
-│   └── phase1/
-│       └── ClockSseController.java      # SSE clock/counter 엔드포인트
+│   ├── SseApplication.java                  # Spring Boot 메인 클래스
+│   ├── phase1/
+│   │   └── ClockSseController.java          # SSE clock/counter 엔드포인트
+│   └── phase2/
+│       ├── Notification.java                # 알림 데이터 record
+│       ├── SseConnectionManager.java        # userId별 SseEmitter 관리
+│       ├── NotificationSseController.java   # SSE 연결 엔드포인트
+│       ├── NotificationController.java      # 알림 발송 REST API
+│       ├── RedisNotificationBroadcaster.java # Redis Pub/Sub 브로드캐스트
+│       └── RedisConfig.java                 # Redis 설정
 ├── src/main/resources/
 │   ├── application.yaml
 │   └── static/
-│       └── phase1.html                  # SSE 클라이언트 테스트 페이지
+│       ├── phase1.html                      # Phase 1 테스트 페이지
+│       └── phase2.html                      # Phase 2 알림 시스템 페이지
 └── src/test/java/com/ruhjy/sse/
     ├── SseApplicationTests.java
-    └── phase1/
-        └── ClockSseControllerTest.java  # 엔드포인트 통합 테스트
+    ├── phase1/
+    │   └── ClockSseControllerTest.java
+    └── phase2/
+        ├── SseConnectionManagerTest.java
+        └── NotificationControllerTest.java
 ```
 
 ---
@@ -58,7 +70,7 @@ sse/
 |--------|------|------|
 | `main` | 초기 프로젝트 설정 | 완료 |
 | `phase1` | SSE 기본 동작 (clock/counter) | 완료 |
-| `phase2` | 실용적 알림 시스템 + Redis Pub/Sub | 예정 |
+| `phase2` | 실용적 알림 시스템 + Redis Pub/Sub | 완료 |
 
 ---
 
@@ -94,15 +106,53 @@ SSE의 연결/이벤트 수신/끊김/재연결 동작을 직접 확인한다.
 
 ---
 
-## Phase 2: 실용적 알림 시스템 (예정)
+## Phase 2: 실용적 알림 시스템
 
 ### 목표
 실제 서비스에서 SSE를 어떻게 쓰는지 체험한다.
 "사용자 A에게 알림을 보내면, A의 브라우저에 실시간으로 표시"되는 시나리오.
 
-### 구현 예정
+### 구현 내용
 
-1. **SSE 연결 관리** — 사용자별 SSE 연결, userId별 SseEmitter를 Map으로 관리
-2. **알림 발송 API** — `POST /api/notifications`로 특정 사용자에게 알림 전송
-3. **클라이언트** — userId 입력 후 SSE 연결, 알림 실시간 표시
-4. **다중 인스턴스** — Redis Pub/Sub으로 서버 인스턴스 간 이벤트 브로드캐스트
+**SSE 연결 관리**
+- `GET /sse/notifications?userId={userId}` — 사용자별 SSE 연결
+- `SseConnectionManager`가 userId별 `SseEmitter`를 `ConcurrentHashMap`으로 관리
+- 타임아웃(5분)/에러 시 자동 정리
+
+**알림 발송 API**
+- `POST /api/notifications` — 특정 사용자에게 알림 전송
+  ```json
+  {
+    "userId": "user-1",
+    "title": "새 알림",
+    "message": "알림 내용"
+  }
+  ```
+
+**Redis Pub/Sub (다중 인스턴스)**
+- `RedisNotificationBroadcaster`가 알림을 Redis 채널에 발행
+- 모든 인스턴스가 채널을 구독하여 해당 userId의 SSE 연결로 전달
+- 8080에서 보낸 알림이 8081에 연결된 사용자에게도 도착
+
+**클라이언트 (HTML)**
+- userId 입력 후 SSE 연결, 알림 수신 목록 표시
+- 알림 발송 폼으로 REST API 호출
+
+### 실행 방법
+```bash
+# Redis 시작
+docker-compose up -d
+
+# 인스턴스 1 (8080)
+./gradlew bootRun
+
+# 인스턴스 2 (8081) — 다중 인스턴스 테스트 시
+SERVER_PORT=8081 ./gradlew bootRun
+
+# 브라우저에서 http://localhost:8080/phase2.html 접속
+```
+
+### 확인할 것
+- 사용자 A의 브라우저에만 알림이 가는지 (사용자 B에겐 안 가는지)
+- 서버 인스턴스가 다를 때 Redis Pub/Sub으로 전달되는지
+- 연결이 끊겼다 복구됐을 때 동작 확인
