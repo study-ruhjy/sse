@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SSE Phase 2 - 알림 시스템</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f5; padding: 20px; }
+        h1 { text-align: center; margin-bottom: 20px; color: #333; }
+        .container { display: flex; gap: 20px; max-width: 1000px; margin: 0 auto; }
+        .card { flex: 1; background: #fff; border-radius: 8px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        .card h2 { margin-bottom: 16px; color: #444; }
+        label { display: block; font-size: 14px; color: #555; margin-bottom: 4px; }
+        input, textarea { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; margin-bottom: 12px; }
+        textarea { resize: vertical; height: 60px; }
+        .status { display: inline-block; padding: 4px 10px; border-radius: 12px; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+        .status.connecting { background: #fff3cd; color: #856404; }
+        .status.open { background: #d4edda; color: #155724; }
+        .status.closed { background: #f8d7da; color: #721c24; }
+        button { padding: 8px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; margin-right: 8px; }
+        .btn-connect { background: #28a745; color: #fff; }
+        .btn-connect:disabled { background: #94d3a2; cursor: default; }
+        .btn-disconnect { background: #dc3545; color: #fff; }
+        .btn-disconnect:disabled { background: #e4868e; cursor: default; }
+        .btn-send { background: #007bff; color: #fff; margin-top: 4px; }
+        .btn-send:disabled { background: #80bdff; cursor: default; }
+        .notifications { margin-top: 16px; }
+        .notification-item { background: #e8f4fd; border-left: 4px solid #007bff; padding: 12px; margin-bottom: 8px; border-radius: 4px; }
+        .notification-item .title { font-weight: 600; color: #333; }
+        .notification-item .message { color: #555; margin-top: 4px; }
+        .notification-item .time { font-size: 12px; color: #999; margin-top: 4px; }
+        .result { margin-top: 8px; padding: 8px; border-radius: 4px; font-size: 13px; }
+        .result.success { background: #d4edda; color: #155724; }
+        .result.error { background: #f8d7da; color: #721c24; }
+    </style>
+</head>
+<body>
+    <h1>SSE Phase 2: 알림 시스템</h1>
+    <div class="container">
+
+        <!-- 왼쪽: SSE 연결 + 알림 수신 -->
+        <div class="card">
+            <h2>알림 수신</h2>
+
+            <!-- userId 입력 + 연결 버튼 -->
+            <label for="userId">User ID</label>
+            <input type="text" id="userId" placeholder="user-1" value="user-1">
+            <span id="sse-status" class="status closed">CLOSED</span>
+            <div>
+                <button id="btn-connect" class="btn-connect" onclick="connect()">Connect</button>
+                <button id="btn-disconnect" class="btn-disconnect" onclick="disconnect()" disabled>Disconnect</button>
+            </div>
+
+            <!-- 수신된 알림 목록 -->
+            <div id="notifications" class="notifications"></div>
+        </div>
+
+        <!-- 오른쪽: 알림 발송 폼 -->
+        <div class="card">
+            <h2>알림 발송</h2>
+
+            <label for="targetUserId">받을 User ID</label>
+            <input type="text" id="targetUserId" placeholder="user-1" value="user-1">
+
+            <label for="title">제목</label>
+            <input type="text" id="title" placeholder="새 알림">
+
+            <label for="message">내용</label>
+            <textarea id="message" placeholder="알림 내용을 입력하세요"></textarea>
+
+            <button class="btn-send" onclick="sendNotification()">발송</button>
+            <div id="send-result"></div>
+        </div>
+    </div>
+
+    <script>
+        let eventSource = null;
+
+        /** 연결 상태 배지와 버튼을 업데이트한다. */
+        function updateStatus(state) {
+            const el = document.getElementById('sse-status');
+            el.textContent = state;
+            el.className = 'status ' + state.toLowerCase();
+
+            document.getElementById('btn-connect').disabled = (state !== 'CLOSED');
+            document.getElementById('btn-disconnect').disabled = (state === 'CLOSED');
+            document.getElementById('userId').disabled = (state !== 'CLOSED');
+        }
+
+        /** 수신된 알림을 목록 맨 위에 추가한다. */
+        function addNotification(data) {
+            const container = document.getElementById('notifications');
+            const div = document.createElement('div');
+            div.className = 'notification-item';
+            div.innerHTML =
+                '<div class="title">' + escapeHtml(data.title) + '</div>' +
+                '<div class="message">' + escapeHtml(data.message) + '</div>' +
+                '<div class="time">' + new Date().toLocaleTimeString() + '</div>';
+            container.insertBefore(div, container.firstChild);
+        }
+
+        /** HTML 이스케이프 (XSS 방지) */
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        /** SSE 연결을 시작한다. */
+        function connect() {
+            const userId = document.getElementById('userId').value.trim();
+            if (!userId) return;
+
+            updateStatus('CONNECTING');
+            eventSource = new EventSource('/sse/notifications?userId=' + encodeURIComponent(userId));
+
+            // 서버에서 name("notification")으로 보낸 이벤트를 수신
+            eventSource.addEventListener('notification', function(e) {
+                const data = JSON.parse(e.data);
+                addNotification(data);
+            });
+
+            eventSource.onopen = function() {
+                updateStatus('OPEN');
+            };
+
+            eventSource.onerror = function() {
+                if (eventSource.readyState === EventSource.CLOSED) {
+                    updateStatus('CLOSED');
+                    eventSource = null;
+                } else {
+                    updateStatus('CONNECTING');
+                }
+            };
+        }
+
+        /** SSE 연결을 끊는다. */
+        function disconnect() {
+            if (eventSource) {
+                eventSource.close();
+                eventSource = null;
+                updateStatus('CLOSED');
+            }
+        }
+
+        /** REST API로 알림을 발송한다. */
+        function sendNotification() {
+            const targetUserId = document.getElementById('targetUserId').value.trim();
+            const title = document.getElementById('title').value.trim();
+            const message = document.getElementById('message').value.trim();
+            const resultEl = document.getElementById('send-result');
+
+            if (!targetUserId || !title || !message) {
+                resultEl.className = 'result error';
+                resultEl.textContent = '모든 필드를 입력하세요.';
+                return;
+            }
+
+            fetch('/api/notifications', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ userId: targetUserId, title: title, message: message })
+            })
+            .then(function(response) {
+                if (response.ok) {
+                    resultEl.className = 'result success';
+                    resultEl.textContent = '발송 완료!';
+                    document.getElementById('title').value = '';
+                    document.getElementById('message').value = '';
+                } else {
+                    resultEl.className = 'result error';
+                    resultEl.textContent = '발송 실패: ' + response.status;
+                }
+            })
+            .catch(function(err) {
+                resultEl.className = 'result error';
+                resultEl.textContent = '네트워크 에러: ' + err.message;
+            });
+        }
+    </script>
+</body>
+</html>
