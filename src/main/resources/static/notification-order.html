@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>쇼핑몰 주문 상태 - SSE</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #f8f9fa; color: #333;
+        }
+        .header {
+            display: flex; align-items: center; padding: 12px 20px;
+            background: white; border-bottom: 1px solid #e5e7eb;
+        }
+        .header a { color: #6b7280; text-decoration: none; margin-right: 16px; font-size: 1.2rem; }
+        .header h1 { font-size: 1.2rem; color: #111; }
+        .status { margin-left: auto; padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
+        .status-open { background: #d1fae5; color: #065f46; }
+        .status-closed { background: #fee2e2; color: #991b1b; }
+
+        .container { max-width: 700px; margin: 0 auto; padding: 24px 20px; }
+
+        .order-btn {
+            display: block; width: 100%; padding: 16px;
+            background: #111; color: white; border: none; border-radius: 12px;
+            font-size: 1rem; font-weight: 600; cursor: pointer;
+            margin-bottom: 24px; transition: background 0.15s;
+        }
+        .order-btn:hover { background: #333; }
+
+        .orders { display: flex; flex-direction: column; gap: 16px; }
+        .order-card {
+            background: white; border-radius: 12px; padding: 20px;
+            border: 1px solid #e5e7eb; animation: cardIn 0.3s ease;
+        }
+        @keyframes cardIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+        .order-header {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 16px;
+        }
+        .order-id { font-size: 0.8rem; color: #6b7280; }
+        .order-product { font-size: 1.1rem; font-weight: 600; }
+        .order-status-badge {
+            padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600;
+        }
+        .badge-ORDERED { background: #e5e7eb; color: #374151; }
+        .badge-PREPARING { background: #fef3c7; color: #92400e; }
+        .badge-SHIPPING { background: #dbeafe; color: #1e40af; }
+        .badge-DELIVERED { background: #d1fae5; color: #065f46; }
+
+        /* 스텝바 */
+        .steps {
+            display: flex; align-items: center; justify-content: space-between;
+            margin: 20px 0; position: relative;
+        }
+        .steps::before {
+            content: ''; position: absolute; top: 15px; left: 40px; right: 40px;
+            height: 3px; background: #e5e7eb; z-index: 0;
+        }
+        .step-progress {
+            position: absolute; top: 15px; left: 40px; height: 3px;
+            background: #111; z-index: 1; transition: width 0.5s;
+        }
+        .step {
+            display: flex; flex-direction: column; align-items: center;
+            z-index: 2; min-width: 70px;
+        }
+        .step-dot {
+            width: 32px; height: 32px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 0.8rem; font-weight: 700; margin-bottom: 6px;
+            transition: all 0.3s;
+        }
+        .step-dot.done { background: #111; color: white; }
+        .step-dot.active { background: #111; color: white; animation: pulse 1s ease infinite; }
+        .step-dot.pending { background: #e5e7eb; color: #9ca3af; }
+        @keyframes pulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(0,0,0,0.3); }
+            50% { box-shadow: 0 0 0 8px rgba(0,0,0,0); }
+        }
+        .step-label { font-size: 0.7rem; color: #6b7280; text-align: center; }
+
+        .order-history { margin-top: 12px; }
+        .history-item {
+            display: flex; align-items: center; gap: 8px;
+            font-size: 0.8rem; padding: 4px 0;
+        }
+        .history-check { color: #10b981; }
+        .history-time { color: #9ca3af; margin-left: auto; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <a href="index.html">←</a>
+    <h1>📦 쇼핑몰 주문 상태</h1>
+    <span id="status" class="status status-closed">CLOSED</span>
+</div>
+
+<div class="container">
+    <button class="order-btn" onclick="placeOrder()">🛒 주문하기 (랜덤 상품)</button>
+    <div class="orders" id="orders"></div>
+</div>
+
+<script>
+    const allStatuses = ['ORDERED', 'PREPARING', 'SHIPPING', 'DELIVERED'];
+    const statusLabels = { ORDERED: '주문접수', PREPARING: '준비중', SHIPPING: '배송중', DELIVERED: '배송완료' };
+    const stepIcons = ['1', '2', '3', '✓'];
+
+    function render(orders) {
+        const container = document.getElementById('orders');
+        container.innerHTML = '';
+
+        // 최신 주문이 위로
+        [...orders].reverse().forEach(o => {
+            const currentIdx = allStatuses.indexOf(o.status);
+            const progressPct = currentIdx / (allStatuses.length - 1) * 100;
+
+            const card = document.createElement('div');
+            card.className = 'order-card';
+            card.innerHTML = `
+                <div class="order-header">
+                    <div>
+                        <div class="order-id">${o.orderId}</div>
+                        <div class="order-product">${o.productName}</div>
+                    </div>
+                    <span class="order-status-badge badge-${o.status}">${o.statusText}</span>
+                </div>
+                <div class="steps">
+                    <div class="step-progress" style="width:calc(${progressPct}% - ${progressPct > 0 ? 0 : 40}px)"></div>
+                    ${allStatuses.map((s, i) => {
+                        let cls = i < currentIdx ? 'done' : i === currentIdx ? 'active' : 'pending';
+                        return `<div class="step">
+                            <div class="step-dot ${cls}">${i === currentIdx && i === 3 ? '✓' : stepIcons[i]}</div>
+                            <div class="step-label">${statusLabels[s]}</div>
+                        </div>`;
+                    }).join('')}
+                </div>
+                <div class="order-history">
+                    ${(o.history || []).map(h =>
+                        `<div class="history-item">
+                            <span class="history-check">✓</span>
+                            <span>${h.text}</span>
+                            <span class="history-time">${h.time}</span>
+                        </div>`
+                    ).join('')}
+                </div>
+            `;
+            container.appendChild(card);
+        });
+    }
+
+    async function placeOrder() {
+        try {
+            const res = await fetch('/api/notification/order', { method: 'POST' });
+            const data = await res.json();
+        } catch (e) {
+            console.error('주문 실패', e);
+        }
+    }
+
+    function connect() {
+        const es = new EventSource('/sse/notification/order');
+        es.onopen = () => {
+            document.getElementById('status').className = 'status status-open';
+            document.getElementById('status').textContent = 'CONNECTED';
+        };
+        es.addEventListener('order-list', (e) => {
+            render(JSON.parse(e.data));
+        });
+        es.onerror = () => {
+            document.getElementById('status').className = 'status status-closed';
+            document.getElementById('status').textContent = 'CLOSED';
+        };
+    }
+
+    connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>경매 - SSE</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0f172a; color: #e2e8f0;
+        }
+        .header {
+            display: flex; align-items: center; padding: 12px 20px;
+            background: #1e293b; border-bottom: 1px solid #334155;
+        }
+        .header a { color: #94a3b8; text-decoration: none; margin-right: 16px; font-size: 1.2rem; }
+        .header h1 { font-size: 1.2rem; }
+        .status { margin-left: auto; padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
+        .status-open { background: #065f46; color: #6ee7b7; }
+        .status-closed { background: #7f1d1d; color: #fca5a5; }
+
+        .container { max-width: 700px; margin: 0 auto; padding: 24px 20px; }
+
+        .item-card {
+            background: #1e293b; border-radius: 12px; padding: 24px;
+            border: 1px solid #334155; margin-bottom: 20px; text-align: center;
+        }
+        .item-name { font-size: 1.5rem; font-weight: 700; margin-bottom: 4px; }
+        .item-desc { color: #94a3b8; font-size: 0.9rem; }
+
+        .price-section {
+            background: #1e293b; border-radius: 12px; padding: 24px;
+            border: 1px solid #334155; margin-bottom: 20px; text-align: center;
+        }
+        .price-label { font-size: 0.85rem; color: #64748b; margin-bottom: 4px; }
+        .current-price {
+            font-size: 3rem; font-weight: 800; color: #f59e0b;
+            transition: transform 0.2s;
+        }
+        .current-price.highlight {
+            animation: priceFlash 0.5s ease;
+        }
+        @keyframes priceFlash {
+            0% { transform: scale(1); color: #f59e0b; }
+            50% { transform: scale(1.1); color: #fbbf24; }
+            100% { transform: scale(1); color: #f59e0b; }
+        }
+        .current-bidder { color: #94a3b8; font-size: 0.85rem; margin-top: 4px; }
+        .bid-count { color: #64748b; font-size: 0.8rem; }
+
+        .timer-section {
+            text-align: center; margin-bottom: 20px;
+        }
+        .timer {
+            font-size: 2.5rem; font-weight: 700; font-variant-numeric: tabular-nums;
+        }
+        .timer.urgent { color: #ef4444; animation: timerBlink 0.5s ease infinite; }
+        .timer.normal { color: #4ade80; }
+        .timer.ended { color: #64748b; }
+        @keyframes timerBlink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.3; }
+        }
+
+        .bid-form {
+            display: flex; gap: 8px; margin-bottom: 20px;
+        }
+        .bid-form input {
+            flex: 1; padding: 12px 16px; border-radius: 8px;
+            border: 1px solid #334155; background: #1e293b;
+            color: #e2e8f0; font-size: 1rem;
+        }
+        .bid-form input:focus { outline: none; border-color: #3b82f6; }
+        .bid-form button {
+            padding: 12px 24px; border-radius: 8px; border: none;
+            background: #f59e0b; color: #0f172a; font-size: 1rem;
+            font-weight: 700; cursor: pointer; white-space: nowrap;
+        }
+        .bid-form button:hover { background: #fbbf24; }
+        .bid-form button:disabled { background: #475569; color: #94a3b8; cursor: not-allowed; }
+        .bid-msg { font-size: 0.8rem; color: #f87171; margin-bottom: 12px; min-height: 1.2em; }
+
+        .history-section {
+            background: #1e293b; border-radius: 12px; padding: 20px;
+            border: 1px solid #334155;
+        }
+        .history-title { font-size: 0.9rem; color: #64748b; margin-bottom: 12px; }
+        .history-item {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 8px 0; border-bottom: 1px solid #0f172a;
+            font-size: 0.85rem;
+        }
+        .history-item:first-child {
+            animation: fadeIn 0.3s ease;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; background: #334155; }
+            to { opacity: 1; background: transparent; }
+        }
+        .history-bidder { color: #94a3b8; }
+        .history-amount { font-weight: 600; color: #f59e0b; }
+        .history-time { color: #64748b; font-size: 0.75rem; }
+
+        .ended-banner {
+            display: none; text-align: center; padding: 20px;
+            background: linear-gradient(135deg, #7f1d1d, #1e293b);
+            border: 2px solid #ef4444; border-radius: 12px; margin-bottom: 20px;
+        }
+        .ended-banner.show { display: block; }
+        .ended-text { font-size: 1.5rem; font-weight: 800; color: #fca5a5; }
+        .ended-winner { color: #94a3b8; margin-top: 8px; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <a href="index.html">←</a>
+    <h1>🔨 경매</h1>
+    <span id="status" class="status status-closed">CLOSED</span>
+</div>
+
+<div class="container">
+    <div class="item-card">
+        <div class="item-name" id="itemName">-</div>
+        <div class="item-desc" id="itemDesc">-</div>
+    </div>
+
+    <div class="ended-banner" id="endedBanner">
+        <div class="ended-text">경매 종료!</div>
+        <div class="ended-winner" id="endedWinner"></div>
+    </div>
+
+    <div class="price-section">
+        <div class="price-label">현재 입찰가</div>
+        <div class="current-price" id="currentPrice">₩0</div>
+        <div class="current-bidder" id="currentBidder"></div>
+        <div class="bid-count" id="bidCount">입찰 0회</div>
+    </div>
+
+    <div class="timer-section">
+        <div class="timer normal" id="timer">5:00</div>
+    </div>
+
+    <div class="bid-msg" id="bidMsg"></div>
+    <div class="bid-form">
+        <input type="text" id="bidderName" placeholder="닉네임" style="max-width:140px">
+        <input type="number" id="bidAmount" placeholder="입찰 금액">
+        <button id="bidBtn" onclick="placeBid()">입찰</button>
+    </div>
+
+    <div class="history-section">
+        <div class="history-title">입찰 내역</div>
+        <div id="historyList"></div>
+    </div>
+</div>
+
+<script>
+    let lastPrice = 0;
+
+    function formatPrice(n) {
+        return '₩' + Number(n).toLocaleString();
+    }
+
+    function formatTime(seconds) {
+        const m = Math.floor(seconds / 60);
+        const s = seconds % 60;
+        return m + ':' + String(s).padStart(2, '0');
+    }
+
+    function update(data) {
+        document.getElementById('itemName').textContent = data.itemName;
+        document.getElementById('itemDesc').textContent = data.itemDescription;
+
+        const priceEl = document.getElementById('currentPrice');
+        priceEl.textContent = formatPrice(data.currentPrice);
+        if (data.currentPrice !== lastPrice && lastPrice > 0) {
+            priceEl.classList.add('highlight');
+            setTimeout(() => priceEl.classList.remove('highlight'), 500);
+        }
+        lastPrice = data.currentPrice;
+
+        document.getElementById('currentBidder').textContent =
+            data.bidder ? '최고 입찰자: ' + data.bidder : '';
+        document.getElementById('bidCount').textContent = '입찰 ' + data.bidCount + '회';
+
+        // 타이머
+        const timerEl = document.getElementById('timer');
+        timerEl.textContent = formatTime(data.remainingSeconds);
+        timerEl.className = 'timer';
+        if (data.status === 'ENDED') {
+            timerEl.classList.add('ended');
+            timerEl.textContent = '종료';
+        } else if (data.remainingSeconds <= 10) {
+            timerEl.classList.add('urgent');
+        } else {
+            timerEl.classList.add('normal');
+        }
+
+        // 최소 입찰가 자동 설정
+        document.getElementById('bidAmount').placeholder =
+            formatPrice(data.currentPrice + 5000) + ' 이상';
+        document.getElementById('bidBtn').disabled = data.status === 'ENDED';
+
+        // 종료 배너
+        const banner = document.getElementById('endedBanner');
+        if (data.status === 'ENDED') {
+            banner.classList.add('show');
+            document.getElementById('endedWinner').textContent =
+                data.bidder + '님이 ' + formatPrice(data.currentPrice) + '에 낙찰!';
+        }
+
+        // 입찰 내역
+        const list = document.getElementById('historyList');
+        list.innerHTML = '';
+        (data.history || []).forEach(h => {
+            const item = document.createElement('div');
+            item.className = 'history-item';
+            item.innerHTML = `
+                <span class="history-bidder">${h.bidder}</span>
+                <span class="history-amount">${formatPrice(h.amount)}</span>
+                <span class="history-time">${h.time}</span>
+            `;
+            list.appendChild(item);
+        });
+    }
+
+    async function placeBid() {
+        const bidder = document.getElementById('bidderName').value.trim() || '익명';
+        const amount = parseInt(document.getElementById('bidAmount').value);
+        const msgEl = document.getElementById('bidMsg');
+
+        if (!amount || amount <= lastPrice) {
+            msgEl.textContent = '현재가(' + formatPrice(lastPrice) + ')보다 높은 금액을 입력하세요';
+            return;
+        }
+
+        try {
+            const res = await fetch('/api/live/auction/bid', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ bidder, amount }),
+            });
+            const result = await res.json();
+            msgEl.textContent = result.success ? '' : result.message;
+            if (result.success) {
+                document.getElementById('bidAmount').value = '';
+            }
+        } catch (e) {
+            msgEl.textContent = '입찰 실패: 서버 오류';
+        }
+    }
+
+    function connect() {
+        const es = new EventSource('/sse/live/auction');
+        es.onopen = () => {
+            document.getElementById('status').className = 'status status-open';
+            document.getElementById('status').textContent = 'LIVE';
+        };
+        es.addEventListener('auction', (e) => {
+            update(JSON.parse(e.data));
+        });
+        es.onerror = () => {
+            document.getElementById('status').className = 'status status-closed';
+            document.getElementById('status').textContent = 'CLOSED';
+        };
+    }
+
+    connect();
+</script>
+</body>
+</html>

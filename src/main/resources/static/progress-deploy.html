@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>배포 파이프라인 - SSE</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0f172a; color: #e2e8f0;
+        }
+        .header {
+            display: flex; align-items: center; padding: 12px 20px;
+            background: #1e293b; border-bottom: 1px solid #334155;
+        }
+        .header a { color: #94a3b8; text-decoration: none; margin-right: 16px; font-size: 1.2rem; }
+        .header h1 { font-size: 1.2rem; }
+
+        .container { max-width: 900px; margin: 40px auto; padding: 0 20px; }
+
+        .deploy-btn {
+            display: block; width: 100%; padding: 14px;
+            background: #22c55e; color: white; border: none; border-radius: 10px;
+            font-size: 1rem; font-weight: 600; cursor: pointer; margin-bottom: 24px;
+        }
+        .deploy-btn:hover { background: #16a34a; }
+        .deploy-btn:disabled { background: #475569; cursor: not-allowed; }
+
+        .pipeline-card {
+            display: none; background: #1e293b; border-radius: 12px;
+            padding: 24px; border: 1px solid #334155;
+        }
+        .pipeline-card.show { display: block; }
+
+        .pipeline-header {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 24px;
+        }
+        .pipeline-id { font-size: 0.85rem; color: #64748b; }
+        .pipeline-timer { font-size: 0.9rem; font-weight: 600; color: #94a3b8; font-variant-numeric: tabular-nums; }
+        .pipeline-status {
+            padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600;
+        }
+        .ps-running { background: #1e3a5f; color: #7dd3fc; }
+        .ps-completed { background: #065f46; color: #6ee7b7; }
+
+        /* 파이프라인 단계 (가로) */
+        .pipeline-stages {
+            display: flex; align-items: flex-start; gap: 0;
+            overflow-x: auto; padding-bottom: 8px; margin-bottom: 20px;
+        }
+        .stage-node {
+            display: flex; flex-direction: column; align-items: center;
+            min-width: 120px; position: relative;
+        }
+        .stage-icon {
+            width: 48px; height: 48px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.2rem; margin-bottom: 8px; transition: all 0.3s;
+            border: 3px solid transparent;
+        }
+        .si-pending { background: #334155; color: #64748b; border-color: #334155; }
+        .si-running { background: #1e3a5f; color: #7dd3fc; border-color: #3b82f6; animation: spinPulse 1.5s infinite; }
+        .si-completed { background: #065f46; color: #6ee7b7; border-color: #22c55e; }
+        .si-failed { background: #7f1d1d; color: #fca5a5; border-color: #ef4444; }
+        @keyframes spinPulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(59,130,246,0.4); }
+            50% { box-shadow: 0 0 0 8px rgba(59,130,246,0); }
+        }
+        .stage-name { font-size: 0.75rem; text-align: center; color: #94a3b8; max-width: 100px; }
+        .stage-duration { font-size: 0.7rem; color: #64748b; margin-top: 2px; }
+
+        .stage-arrow {
+            display: flex; align-items: center; padding-top: 12px;
+            color: #334155; font-size: 1.5rem; min-width: 24px;
+        }
+        .stage-arrow.active { color: #3b82f6; }
+        .stage-arrow.done { color: #22c55e; }
+
+        /* 로그 영역 */
+        .log-area {
+            background: #0c0c0c; border-radius: 8px; padding: 16px;
+            font-family: 'Consolas', monospace; font-size: 0.8rem;
+            color: #4ade80; min-height: 60px;
+        }
+        .log-label { font-size: 0.75rem; color: #64748b; margin-bottom: 8px; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <a href="index.html">←</a>
+    <h1>🚀 배포 파이프라인</h1>
+</div>
+
+<div class="container">
+    <button class="deploy-btn" id="deployBtn" onclick="startDeploy()">🚀 배포 시작</button>
+
+    <div class="pipeline-card" id="pipelineCard">
+        <div class="pipeline-header">
+            <div>
+                <span class="pipeline-id" id="pipelineId">deploy-001</span>
+                <span class="pipeline-status ps-running" id="pipelineStatus">RUNNING</span>
+            </div>
+            <span class="pipeline-timer" id="timer">0s</span>
+        </div>
+
+        <div class="pipeline-stages" id="pipelineStages"></div>
+
+        <div class="log-label">현재 단계 로그</div>
+        <div class="log-area" id="logArea">대기 중...</div>
+    </div>
+</div>
+
+<script>
+    const stageIcons = {
+        PENDING: '⏳',
+        RUNNING: '🔄',
+        COMPLETED: '✅',
+        FAILED: '❌',
+    };
+
+    let eventSource = null;
+    let startTime = null;
+    let timerInterval = null;
+
+    function formatDuration(seconds) {
+        if (seconds < 60) return seconds + 's';
+        return Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's';
+    }
+
+    function updateTimer() {
+        if (!startTime) return;
+        const elapsed = Math.floor((Date.now() - startTime) / 1000);
+        document.getElementById('timer').textContent = formatDuration(elapsed);
+    }
+
+    function render(data) {
+        document.getElementById('pipelineId').textContent = data.pipelineId;
+
+        const statusEl = document.getElementById('pipelineStatus');
+        statusEl.textContent = data.overallStatus;
+        statusEl.className = 'pipeline-status ' + (data.overallStatus === 'COMPLETED' ? 'ps-completed' : 'ps-running');
+
+        const container = document.getElementById('pipelineStages');
+        container.innerHTML = '';
+
+        let currentLog = '';
+
+        data.stages.forEach((stage, idx) => {
+            // 화살표 (첫 단계 제외)
+            if (idx > 0) {
+                const arrow = document.createElement('div');
+                arrow.className = 'stage-arrow';
+                if (stage.status === 'COMPLETED' || stage.status === 'RUNNING') arrow.className += ' active';
+                if (data.stages[idx - 1].status === 'COMPLETED') arrow.className += ' done';
+                arrow.textContent = '→';
+                container.appendChild(arrow);
+            }
+
+            const node = document.createElement('div');
+            node.className = 'stage-node';
+
+            let iconClass = 'si-' + stage.status.toLowerCase();
+            let durationText = stage.duration !== null ? formatDuration(stage.duration) : '';
+
+            node.innerHTML = `
+                <div class="stage-icon ${iconClass}">${stageIcons[stage.status]}</div>
+                <div class="stage-name">${stage.name}</div>
+                <div class="stage-duration">${durationText}</div>
+            `;
+            container.appendChild(node);
+
+            if (stage.status === 'RUNNING' && stage.log) {
+                currentLog = stage.log;
+            }
+        });
+
+        // 로그
+        const logArea = document.getElementById('logArea');
+        if (data.overallStatus === 'COMPLETED') {
+            logArea.textContent = '✅ 파이프라인 완료!';
+            document.getElementById('deployBtn').disabled = false;
+            if (timerInterval) clearInterval(timerInterval);
+        } else if (currentLog) {
+            logArea.textContent = '$ ' + currentLog;
+        }
+    }
+
+    function startDeploy() {
+        document.getElementById('pipelineCard').classList.add('show');
+        document.getElementById('deployBtn').disabled = true;
+
+        startTime = Date.now();
+        if (timerInterval) clearInterval(timerInterval);
+        timerInterval = setInterval(updateTimer, 1000);
+
+        if (eventSource) eventSource.close();
+
+        eventSource = new EventSource('/sse/progress/deploy');
+        eventSource.addEventListener('deploy', (e) => {
+            render(JSON.parse(e.data));
+        });
+        eventSource.onerror = () => {
+            document.getElementById('deployBtn').disabled = false;
+            if (timerInterval) clearInterval(timerInterval);
+        };
+    }
+</script>
+</body>
+</html>

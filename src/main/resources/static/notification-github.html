@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GitHub 알림 - SSE</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0d1117; color: #e6edf3;
+        }
+        .header {
+            display: flex; align-items: center; padding: 12px 20px;
+            background: #161b22; border-bottom: 1px solid #30363d;
+        }
+        .header a { color: #8b949e; text-decoration: none; margin-right: 16px; font-size: 1.2rem; }
+        .header h1 { font-size: 1.2rem; }
+        .badge {
+            margin-left: 8px; background: #1f6feb; color: white;
+            border-radius: 9999px; padding: 2px 8px; font-size: 0.7rem; font-weight: 600;
+        }
+        .status { margin-left: auto; padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
+        .status-open { background: #065f46; color: #6ee7b7; }
+        .status-closed { background: #7f1d1d; color: #fca5a5; }
+
+        .container { max-width: 800px; margin: 0 auto; }
+
+        .notification {
+            display: flex; align-items: flex-start; gap: 12px;
+            padding: 16px 20px; border-bottom: 1px solid #21262d;
+            cursor: pointer; transition: background 0.15s;
+        }
+        .notification:hover { background: #161b22; }
+        .notification.unread { background: #0d1117; border-left: 3px solid #1f6feb; }
+        .notification.read { opacity: 0.6; border-left: 3px solid transparent; }
+        .notification.new-anim {
+            animation: slideIn 0.3s ease;
+        }
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(-10px); background: #1c2128; }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .notif-icon { font-size: 1.3rem; flex-shrink: 0; margin-top: 2px; }
+        .notif-body { flex: 1; min-width: 0; }
+        .notif-title { font-size: 0.9rem; font-weight: 600; margin-bottom: 2px; }
+        .notif-meta {
+            font-size: 0.75rem; color: #8b949e;
+            display: flex; gap: 8px; flex-wrap: wrap;
+        }
+        .notif-repo { color: #58a6ff; }
+        .notif-msg { font-size: 0.8rem; color: #8b949e; margin-top: 4px; }
+        .notif-time { font-size: 0.7rem; color: #484f58; flex-shrink: 0; margin-top: 2px; }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: #1f6feb; flex-shrink: 0; margin-top: 6px; }
+        .dot.read { background: transparent; }
+
+        .empty-state {
+            text-align: center; padding: 60px 20px; color: #484f58;
+        }
+    </style>
+</head>
+<body>
+<div class="header">
+    <a href="index.html">←</a>
+    <h1>🔀 GitHub 알림 <span class="badge" id="unreadBadge">0</span></h1>
+    <span id="status" class="status status-closed">CLOSED</span>
+</div>
+
+<div class="container" id="notifications">
+    <div class="empty-state">알림을 기다리는 중...</div>
+</div>
+
+<script>
+    const typeIcons = {
+        PR_REVIEW: '🔀',
+        PR_MERGED: '🟣',
+        ISSUE_COMMENT: '💬',
+        CI_SUCCESS: '✅',
+        CI_FAILURE: '❌',
+        MENTION: '👤',
+    };
+
+    let notifications = [];
+    let unreadCount = 0;
+
+    function formatTime(timestamp) {
+        const date = new Date(timestamp);
+        const now = new Date();
+        const diff = Math.floor((now - date) / 1000);
+        if (diff < 60) return '방금';
+        if (diff < 3600) return Math.floor(diff / 60) + '분 전';
+        return Math.floor(diff / 3600) + '시간 전';
+    }
+
+    function render() {
+        const container = document.getElementById('notifications');
+        if (notifications.length === 0) {
+            container.innerHTML = '<div class="empty-state">알림을 기다리는 중...</div>';
+            return;
+        }
+        container.innerHTML = '';
+        notifications.forEach((n, idx) => {
+            const div = document.createElement('div');
+            div.className = 'notification ' + (n.read ? 'read' : 'unread') +
+                (idx === 0 && !n._rendered ? ' new-anim' : '');
+            n._rendered = true;
+            div.onclick = () => {
+                if (!n.read) {
+                    n.read = true;
+                    unreadCount = Math.max(0, unreadCount - 1);
+                    document.getElementById('unreadBadge').textContent = unreadCount;
+                    render();
+                }
+            };
+            div.innerHTML = `
+                <div class="dot ${n.read ? 'read' : ''}"></div>
+                <span class="notif-icon">${typeIcons[n.type] || '📌'}</span>
+                <div class="notif-body">
+                    <div class="notif-title">${n.title}</div>
+                    <div class="notif-meta">
+                        <span class="notif-repo">${n.repo}</span>
+                        <span>${n.actor}</span>
+                    </div>
+                    <div class="notif-msg">${n.message}</div>
+                </div>
+                <span class="notif-time">${formatTime(n.timestamp)}</span>
+            `;
+            container.appendChild(div);
+        });
+    }
+
+    function addNotification(data) {
+        notifications.unshift(data);
+        if (notifications.length > 50) notifications.pop();
+        unreadCount++;
+        document.getElementById('unreadBadge').textContent = unreadCount;
+        render();
+    }
+
+    function connect() {
+        const es = new EventSource('/sse/notification/github');
+        es.onopen = () => {
+            document.getElementById('status').className = 'status status-open';
+            document.getElementById('status').textContent = 'LIVE';
+        };
+        es.addEventListener('github', (e) => {
+            addNotification(JSON.parse(e.data));
+        });
+        es.onerror = () => {
+            document.getElementById('status').className = 'status status-closed';
+            document.getElementById('status').textContent = 'CLOSED';
+        };
+    }
+
+    connect();
+</script>
+</body>
+</html>

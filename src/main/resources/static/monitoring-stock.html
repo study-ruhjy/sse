@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>주식/코인 시세 - SSE</title>
+    <script src="https://unpkg.com/lightweight-charts@4.2.2/dist/lightweight-charts.standalone.production.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+        }
+        .header {
+            display: flex;
+            align-items: center;
+            padding: 12px 20px;
+            background: #1e293b;
+            border-bottom: 1px solid #334155;
+        }
+        .header a {
+            color: #94a3b8;
+            text-decoration: none;
+            margin-right: 16px;
+            font-size: 1.2rem;
+        }
+        .header h1 { font-size: 1.2rem; }
+        .status {
+            margin-left: auto;
+            padding: 4px 12px;
+            border-radius: 9999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+        }
+        .status-open { background: #065f46; color: #6ee7b7; }
+        .status-closed { background: #7f1d1d; color: #fca5a5; }
+        .status-connecting { background: #78350f; color: #fcd34d; }
+
+        /* 종목 탭 */
+        .tabs {
+            display: flex;
+            gap: 0;
+            padding: 0 20px;
+            background: #1e293b;
+            border-bottom: 1px solid #334155;
+            overflow-x: auto;
+        }
+        .tab {
+            padding: 10px 20px;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            font-size: 0.85rem;
+            white-space: nowrap;
+            color: #94a3b8;
+            transition: all 0.15s;
+        }
+        .tab:hover { color: #e2e8f0; }
+        .tab.active {
+            color: #f8fafc;
+            border-bottom-color: #3b82f6;
+        }
+        .tab .price {
+            font-weight: 600;
+            margin-left: 8px;
+        }
+        .tab .up { color: #ef4444; }
+        .tab .down { color: #3b82f6; }
+
+        /* 차트 영역 */
+        .chart-container {
+            height: 400px;
+            padding: 0;
+        }
+
+        /* 종목 테이블 */
+        .table-container { padding: 20px; }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th {
+            text-align: right;
+            padding: 10px 16px;
+            font-size: 0.8rem;
+            color: #64748b;
+            border-bottom: 1px solid #334155;
+        }
+        th:first-child { text-align: left; }
+        td {
+            text-align: right;
+            padding: 12px 16px;
+            font-size: 0.9rem;
+            border-bottom: 1px solid #1e293b;
+        }
+        td:first-child {
+            text-align: left;
+            font-weight: 600;
+        }
+        tr:hover { background: #1e293b; }
+        .up { color: #ef4444; }
+        .down { color: #3b82f6; }
+        .flat { color: #94a3b8; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <a href="index.html">←</a>
+    <h1>📈 주식/코인 시세</h1>
+    <span id="status" class="status status-closed">CLOSED</span>
+</div>
+
+<div class="tabs" id="tabs"></div>
+
+<div class="chart-container" id="chartContainer"></div>
+
+<div class="table-container">
+    <table>
+        <thead>
+            <tr>
+                <th>종목</th>
+                <th>현재가</th>
+                <th>등락</th>
+                <th>등락률</th>
+                <th>고가</th>
+                <th>저가</th>
+                <th>거래량</th>
+            </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+    </table>
+</div>
+
+<script>
+    let eventSource = null;
+    let selectedSymbol = '삼성전자';
+    let chart = null;
+    let candleSeries = null;
+    let volumeSeries = null;
+    const candleData = {};
+    const symbols = ['삼성전자', 'SK하이닉스', '카카오', '비트코인', '이더리움'];
+    let candleTimeOffset = 0;
+
+    // 차트 초기화
+    function initChart() {
+        const container = document.getElementById('chartContainer');
+        chart = LightweightCharts.createChart(container, {
+            width: container.clientWidth,
+            height: 400,
+            layout: {
+                background: { color: '#0f172a' },
+                textColor: '#94a3b8',
+            },
+            grid: {
+                vertLines: { color: '#1e293b' },
+                horzLines: { color: '#1e293b' },
+            },
+            crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+            timeScale: {
+                timeVisible: true,
+                secondsVisible: true,
+            },
+        });
+
+        candleSeries = chart.addCandlestickSeries({
+            upColor: '#ef4444',
+            downColor: '#3b82f6',
+            borderUpColor: '#ef4444',
+            borderDownColor: '#3b82f6',
+            wickUpColor: '#ef4444',
+            wickDownColor: '#3b82f6',
+        });
+
+        volumeSeries = chart.addHistogramSeries({
+            priceFormat: { type: 'volume' },
+            priceScaleId: '',
+        });
+        volumeSeries.priceScale().applyOptions({
+            scaleMargins: { top: 0.8, bottom: 0 },
+        });
+
+        // 초기 빈 데이터로 심볼별 캔들 배열 준비
+        symbols.forEach(s => { candleData[s] = []; });
+
+        window.addEventListener('resize', () => {
+            chart.applyOptions({ width: container.clientWidth });
+        });
+    }
+
+    // 탭 렌더링
+    function renderTabs(stocks) {
+        const tabsEl = document.getElementById('tabs');
+        tabsEl.innerHTML = '';
+        stocks.forEach(s => {
+            const tab = document.createElement('div');
+            tab.className = 'tab' + (s.symbol === selectedSymbol ? ' active' : '');
+            const cls = s.change > 0 ? 'up' : s.change < 0 ? 'down' : 'flat';
+            const sign = s.change > 0 ? '+' : '';
+            tab.innerHTML = `${s.symbol}<span class="price ${cls}">${sign}${s.changeRate.toFixed(2)}%</span>`;
+            tab.onclick = () => {
+                selectedSymbol = s.symbol;
+                document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+                tab.classList.add('active');
+                updateChart();
+            };
+            tabsEl.appendChild(tab);
+        });
+    }
+
+    // 테이블 렌더링
+    function renderTable(stocks) {
+        const tbody = document.getElementById('tableBody');
+        tbody.innerHTML = '';
+        stocks.forEach(s => {
+            const cls = s.change > 0 ? 'up' : s.change < 0 ? 'down' : 'flat';
+            const sign = s.change > 0 ? '+' : '';
+            const isCrypto = s.symbol === '비트코인' || s.symbol === '이더리움';
+            const priceStr = isCrypto
+                ? Number(s.price).toLocaleString() + ' ₩'
+                : Number(s.price).toLocaleString() + ' 원';
+            const changeStr = sign + Number(s.change).toLocaleString();
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${s.symbol}</td>
+                <td class="${cls}">${priceStr}</td>
+                <td class="${cls}">${changeStr}</td>
+                <td class="${cls}">${sign}${s.changeRate.toFixed(2)}%</td>
+                <td>${Number(s.high).toLocaleString()}</td>
+                <td>${Number(s.low).toLocaleString()}</td>
+                <td>${Number(s.volume).toLocaleString()}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    // 차트 데이터 업데이트
+    function updateChart() {
+        const data = candleData[selectedSymbol];
+        if (data.length > 0) {
+            candleSeries.setData(data);
+            volumeSeries.setData(data.map(d => ({
+                time: d.time,
+                value: d.volume || 0,
+                color: d.close >= d.open ? 'rgba(239,68,68,0.3)' : 'rgba(59,130,246,0.3)',
+            })));
+        }
+    }
+
+    // SSE 연결
+    function connect() {
+        if (eventSource) eventSource.close();
+
+        eventSource = new EventSource('/sse/monitoring/stock');
+
+        eventSource.onopen = () => {
+            document.getElementById('status').className = 'status status-open';
+            document.getElementById('status').textContent = 'LIVE';
+        };
+
+        eventSource.addEventListener('stock', (e) => {
+            const stocks = JSON.parse(e.data);
+            renderTabs(stocks);
+            renderTable(stocks);
+
+            // 캔들 데이터 처리
+            stocks.forEach(s => {
+                if (s.candle) {
+                    // 5초 캔들 완성
+                    const time = Math.floor(Date.now() / 1000);
+                    const entry = {
+                        time: time,
+                        open: s.candle.open,
+                        high: s.candle.high,
+                        low: s.candle.low,
+                        close: s.candle.close,
+                        volume: s.candle.volume,
+                    };
+                    const arr = candleData[s.symbol];
+                    // 같은 시간 캔들이면 업데이트, 아니면 추가
+                    if (arr.length > 0 && arr[arr.length - 1].time === time) {
+                        arr[arr.length - 1] = entry;
+                    } else {
+                        arr.push(entry);
+                    }
+                    // 최대 200개 유지
+                    if (arr.length > 200) arr.shift();
+                } else if (candleData[s.symbol].length > 0) {
+                    // 진행 중인 캔들 업데이트 (close만 갱신)
+                    const arr = candleData[s.symbol];
+                    const last = arr[arr.length - 1];
+                    last.close = s.price;
+                    if (s.price > last.high) last.high = s.price;
+                    if (s.price < last.low) last.low = s.price;
+                } else {
+                    // 첫 데이터 — 초기 캔들 생성
+                    candleData[s.symbol].push({
+                        time: Math.floor(Date.now() / 1000),
+                        open: s.price,
+                        high: s.price,
+                        low: s.price,
+                        close: s.price,
+                        volume: 0,
+                    });
+                }
+            });
+
+            updateChart();
+        });
+
+        eventSource.onerror = () => {
+            document.getElementById('status').className = 'status status-connecting';
+            document.getElementById('status').textContent = 'RECONNECTING';
+        };
+    }
+
+    initChart();
+    connect();
+</script>
+</body>
+</html>

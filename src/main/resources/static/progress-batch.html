@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>배치 작업 - SSE</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0f172a; color: #e2e8f0;
+        }
+        .header {
+            display: flex; align-items: center; padding: 12px 20px;
+            background: #1e293b; border-bottom: 1px solid #334155;
+        }
+        .header a { color: #94a3b8; text-decoration: none; margin-right: 16px; font-size: 1.2rem; }
+        .header h1 { font-size: 1.2rem; }
+
+        .container { max-width: 700px; margin: 40px auto; padding: 0 20px; }
+
+        .start-btn {
+            display: block; width: 100%; padding: 14px;
+            background: #3b82f6; color: white; border: none; border-radius: 10px;
+            font-size: 1rem; font-weight: 600; cursor: pointer; margin-bottom: 24px;
+        }
+        .start-btn:hover { background: #2563eb; }
+        .start-btn:disabled { background: #475569; cursor: not-allowed; }
+
+        .batch-card {
+            display: none; background: #1e293b; border-radius: 12px;
+            padding: 24px; border: 1px solid #334155;
+        }
+        .batch-card.show { display: block; }
+
+        .job-name { font-size: 1.2rem; font-weight: 700; margin-bottom: 20px; }
+
+        .progress-header {
+            display: flex; justify-content: space-between; align-items: baseline;
+            margin-bottom: 8px;
+        }
+        .progress-count { font-size: 0.9rem; }
+        .progress-pct { font-size: 2rem; font-weight: 800; color: #3b82f6; }
+        .progress-bar {
+            height: 16px; background: #334155; border-radius: 8px;
+            overflow: hidden; margin-bottom: 20px;
+        }
+        .progress-fill {
+            height: 100%; border-radius: 8px;
+            background: linear-gradient(90deg, #3b82f6, #60a5fa);
+            transition: width 0.5s;
+        }
+        .progress-fill.complete { background: linear-gradient(90deg, #22c55e, #4ade80); }
+
+        .stats {
+            display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;
+            margin-bottom: 20px;
+        }
+        .stat {
+            background: #0f172a; border-radius: 8px; padding: 12px 16px;
+        }
+        .stat-label { font-size: 0.75rem; color: #64748b; margin-bottom: 4px; }
+        .stat-value { font-size: 1.2rem; font-weight: 700; }
+        .stat-success { color: #4ade80; }
+        .stat-fail { color: #f87171; }
+        .stat-speed { color: #fbbf24; }
+        .stat-time { color: #94a3b8; }
+
+        .current-item {
+            background: #0f172a; border-radius: 8px; padding: 12px 16px;
+            font-family: 'Consolas', monospace; font-size: 0.8rem;
+            color: #94a3b8; margin-bottom: 12px;
+        }
+        .current-label { font-size: 0.7rem; color: #64748b; margin-bottom: 4px; }
+
+        .complete-msg {
+            display: none; text-align: center; padding: 16px;
+            background: #065f46; color: #6ee7b7; border-radius: 8px;
+            font-weight: 600; margin-top: 12px;
+        }
+        .complete-msg.show { display: block; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <a href="index.html">←</a>
+    <h1>⚙️ 배치 작업</h1>
+</div>
+
+<div class="container">
+    <button class="start-btn" id="startBtn" onclick="start()">🚀 배치 작업 시작</button>
+
+    <div class="batch-card" id="batchCard">
+        <div class="job-name" id="jobName">-</div>
+
+        <div class="progress-header">
+            <span class="progress-count" id="countText">0 / 0</span>
+            <span class="progress-pct" id="pctText">0%</span>
+        </div>
+        <div class="progress-bar">
+            <div class="progress-fill" id="progressFill" style="width:0"></div>
+        </div>
+
+        <div class="stats">
+            <div class="stat">
+                <div class="stat-label">성공</div>
+                <div class="stat-value stat-success" id="successCount">0</div>
+            </div>
+            <div class="stat">
+                <div class="stat-label">실패</div>
+                <div class="stat-value stat-fail" id="failCount">0</div>
+            </div>
+            <div class="stat">
+                <div class="stat-label">처리 속도</div>
+                <div class="stat-value stat-speed" id="speed">0 /s</div>
+            </div>
+            <div class="stat">
+                <div class="stat-label">경과 / 예상 시간</div>
+                <div class="stat-value stat-time" id="timeText">0s / -</div>
+            </div>
+        </div>
+
+        <div class="current-label">현재 처리 중</div>
+        <div class="current-item" id="currentItem">-</div>
+
+        <div class="complete-msg" id="completeMsg">✅ 배치 작업이 완료되었습니다!</div>
+    </div>
+</div>
+
+<script>
+    let eventSource = null;
+
+    function formatTime(seconds) {
+        if (seconds < 60) return seconds + 's';
+        const m = Math.floor(seconds / 60);
+        const s = seconds % 60;
+        return m + 'm ' + s + 's';
+    }
+
+    function start() {
+        document.getElementById('batchCard').classList.add('show');
+        document.getElementById('completeMsg').classList.remove('show');
+        document.getElementById('startBtn').disabled = true;
+
+        if (eventSource) eventSource.close();
+
+        eventSource = new EventSource('/sse/progress/batch');
+
+        eventSource.addEventListener('batch', (e) => {
+            const d = JSON.parse(e.data);
+
+            document.getElementById('jobName').textContent = d.jobName;
+            document.getElementById('countText').textContent =
+                Number(d.processedItems).toLocaleString() + ' / ' + Number(d.totalItems).toLocaleString();
+            document.getElementById('pctText').textContent = d.percent.toFixed(1) + '%';
+
+            const fill = document.getElementById('progressFill');
+            fill.style.width = d.percent + '%';
+            fill.className = 'progress-fill' + (d.status === 'COMPLETE' ? ' complete' : '');
+
+            document.getElementById('successCount').textContent = Number(d.successCount).toLocaleString();
+            document.getElementById('failCount').textContent = Number(d.failCount).toLocaleString();
+            document.getElementById('speed').textContent = d.itemsPerSecond.toFixed(0) + ' /s';
+            document.getElementById('timeText').textContent =
+                formatTime(d.elapsedSeconds) + ' / ' + formatTime(d.estimatedTotalSeconds);
+            document.getElementById('currentItem').textContent = d.currentItem;
+
+            if (d.status === 'COMPLETE') {
+                document.getElementById('completeMsg').classList.add('show');
+                document.getElementById('startBtn').disabled = false;
+                document.getElementById('currentItem').textContent = '완료';
+            }
+        });
+
+        eventSource.onerror = () => {
+            document.getElementById('startBtn').disabled = false;
+        };
+    }
+</script>
+</body>
+</html>

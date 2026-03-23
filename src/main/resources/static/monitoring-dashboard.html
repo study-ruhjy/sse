@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>서버 모니터링 대시보드 - SSE</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+        }
+        .header {
+            display: flex; align-items: center; padding: 12px 20px;
+            background: #1e293b; border-bottom: 1px solid #334155;
+        }
+        .header a { color: #94a3b8; text-decoration: none; margin-right: 16px; font-size: 1.2rem; }
+        .header h1 { font-size: 1.2rem; }
+        .status { margin-left: auto; padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
+        .status-open { background: #065f46; color: #6ee7b7; }
+        .status-closed { background: #7f1d1d; color: #fca5a5; }
+        .status-connecting { background: #78350f; color: #fcd34d; }
+
+        .dashboard {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 16px;
+            padding: 20px;
+        }
+        @media (max-width: 1000px) {
+            .dashboard { grid-template-columns: 1fr; }
+        }
+
+        .server-card {
+            background: #1e293b;
+            border-radius: 12px;
+            border: 2px solid #334155;
+            padding: 20px;
+            transition: border-color 0.3s;
+        }
+        .server-card.warning { border-color: #f59e0b; }
+        .server-card.critical { border-color: #ef4444; }
+
+        .card-header {
+            display: flex; align-items: center; justify-content: space-between;
+            margin-bottom: 16px;
+        }
+        .server-name { font-size: 1.1rem; font-weight: 600; }
+        .server-status {
+            padding: 2px 10px; border-radius: 9999px; font-size: 0.7rem; font-weight: 600;
+        }
+        .st-normal { background: #065f46; color: #6ee7b7; }
+        .st-warning { background: #78350f; color: #fcd34d; }
+        .st-critical { background: #7f1d1d; color: #fca5a5; }
+
+        .gauges {
+            display: grid; grid-template-columns: repeat(3, 1fr);
+            gap: 12px; margin-bottom: 16px; text-align: center;
+        }
+        .gauge-label { font-size: 0.7rem; color: #64748b; margin-bottom: 4px; }
+        .gauge-value { font-size: 1.5rem; font-weight: 700; }
+        .gauge-bar {
+            height: 4px; background: #334155; border-radius: 2px; margin-top: 4px; overflow: hidden;
+        }
+        .gauge-fill {
+            height: 100%; border-radius: 2px; transition: width 0.5s, background 0.3s;
+        }
+
+        .chart-area { height: 150px; margin-bottom: 12px; }
+        .network-info {
+            display: flex; justify-content: space-between;
+            font-size: 0.75rem; color: #64748b;
+        }
+    </style>
+</head>
+<body>
+<div class="header">
+    <a href="index.html">←</a>
+    <h1>🖥️ 서버 모니터링 대시보드</h1>
+    <span id="status" class="status status-closed">CLOSED</span>
+</div>
+
+<div class="dashboard" id="dashboard"></div>
+
+<script>
+    const servers = ['web-01', 'web-02', 'db-01'];
+    const charts = {};
+    const history = {};
+    const MAX_POINTS = 30; // 최근 60초 (2초 간격)
+
+    servers.forEach(id => {
+        history[id] = { cpu: [], memory: [], labels: [] };
+    });
+
+    function initDashboard() {
+        const container = document.getElementById('dashboard');
+        servers.forEach(id => {
+            const card = document.createElement('div');
+            card.className = 'server-card';
+            card.id = `card-${id}`;
+            card.innerHTML = `
+                <div class="card-header">
+                    <span class="server-name">${id}</span>
+                    <span class="server-status st-normal" id="st-${id}">NORMAL</span>
+                </div>
+                <div class="gauges">
+                    <div>
+                        <div class="gauge-label">CPU</div>
+                        <div class="gauge-value" id="cpu-${id}">0%</div>
+                        <div class="gauge-bar"><div class="gauge-fill" id="cpu-bar-${id}"></div></div>
+                    </div>
+                    <div>
+                        <div class="gauge-label">MEMORY</div>
+                        <div class="gauge-value" id="mem-${id}">0%</div>
+                        <div class="gauge-bar"><div class="gauge-fill" id="mem-bar-${id}"></div></div>
+                    </div>
+                    <div>
+                        <div class="gauge-label">DISK</div>
+                        <div class="gauge-value" id="disk-${id}">0%</div>
+                        <div class="gauge-bar"><div class="gauge-fill" id="disk-bar-${id}"></div></div>
+                    </div>
+                </div>
+                <div class="chart-area"><canvas id="chart-${id}"></canvas></div>
+                <div class="network-info">
+                    <span>↓ IN: <strong id="net-in-${id}">0</strong> MB/s</span>
+                    <span>↑ OUT: <strong id="net-out-${id}">0</strong> MB/s</span>
+                </div>
+            `;
+            container.appendChild(card);
+
+            // Chart.js 초기화
+            const ctx = document.getElementById(`chart-${id}`).getContext('2d');
+            charts[id] = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [
+                        {
+                            label: 'CPU',
+                            data: [],
+                            borderColor: '#3b82f6',
+                            backgroundColor: 'rgba(59,130,246,0.1)',
+                            fill: true,
+                            tension: 0.3,
+                            pointRadius: 0,
+                            borderWidth: 2,
+                        },
+                        {
+                            label: 'Memory',
+                            data: [],
+                            borderColor: '#8b5cf6',
+                            backgroundColor: 'rgba(139,92,246,0.1)',
+                            fill: true,
+                            tension: 0.3,
+                            pointRadius: 0,
+                            borderWidth: 2,
+                        },
+                    ],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: { duration: 300 },
+                    scales: {
+                        x: { display: false },
+                        y: {
+                            min: 0, max: 100,
+                            ticks: { color: '#475569', font: { size: 10 } },
+                            grid: { color: '#1e293b' },
+                        },
+                    },
+                    plugins: {
+                        legend: {
+                            labels: { color: '#94a3b8', boxWidth: 12, font: { size: 10 } },
+                        },
+                    },
+                },
+            });
+        });
+    }
+
+    function getBarColor(value) {
+        if (value >= 90) return '#ef4444';
+        if (value >= 80) return '#f59e0b';
+        if (value >= 60) return '#3b82f6';
+        return '#22c55e';
+    }
+
+    function updateServer(data) {
+        const id = data.serverId;
+
+        // 게이지 업데이트
+        document.getElementById(`cpu-${id}`).textContent = data.cpu.toFixed(1) + '%';
+        document.getElementById(`mem-${id}`).textContent = data.memory.toFixed(1) + '%';
+        document.getElementById(`disk-${id}`).textContent = data.disk.toFixed(1) + '%';
+
+        const cpuBar = document.getElementById(`cpu-bar-${id}`);
+        cpuBar.style.width = data.cpu + '%';
+        cpuBar.style.background = getBarColor(data.cpu);
+
+        const memBar = document.getElementById(`mem-bar-${id}`);
+        memBar.style.width = data.memory + '%';
+        memBar.style.background = getBarColor(data.memory);
+
+        const diskBar = document.getElementById(`disk-bar-${id}`);
+        diskBar.style.width = data.disk + '%';
+        diskBar.style.background = getBarColor(data.disk);
+
+        // 네트워크
+        document.getElementById(`net-in-${id}`).textContent = data.networkIn.toFixed(1);
+        document.getElementById(`net-out-${id}`).textContent = data.networkOut.toFixed(1);
+
+        // 상태
+        const stEl = document.getElementById(`st-${id}`);
+        const card = document.getElementById(`card-${id}`);
+        card.className = 'server-card';
+        stEl.className = 'server-status';
+        if (data.cpu >= 90) {
+            stEl.textContent = 'CRITICAL';
+            stEl.classList.add('st-critical');
+            card.classList.add('critical');
+        } else if (data.cpu >= 80) {
+            stEl.textContent = 'WARNING';
+            stEl.classList.add('st-warning');
+            card.classList.add('warning');
+        } else {
+            stEl.textContent = 'NORMAL';
+            stEl.classList.add('st-normal');
+        }
+
+        // 차트 업데이트
+        const h = history[id];
+        const timeStr = data.timestamp.split('T')[1];
+        h.cpu.push(data.cpu);
+        h.memory.push(data.memory);
+        h.labels.push(timeStr);
+        if (h.cpu.length > MAX_POINTS) {
+            h.cpu.shift(); h.memory.shift(); h.labels.shift();
+        }
+
+        const chart = charts[id];
+        chart.data.labels = h.labels;
+        chart.data.datasets[0].data = h.cpu;
+        chart.data.datasets[1].data = h.memory;
+        chart.update('none');
+    }
+
+    function connect() {
+        const es = new EventSource('/sse/monitoring/dashboard');
+        es.onopen = () => {
+            document.getElementById('status').className = 'status status-open';
+            document.getElementById('status').textContent = 'LIVE';
+        };
+        es.addEventListener('dashboard', (e) => {
+            const servers = JSON.parse(e.data);
+            servers.forEach(updateServer);
+        });
+        es.onerror = () => {
+            document.getElementById('status').className = 'status status-connecting';
+            document.getElementById('status').textContent = 'RECONNECTING';
+        };
+    }
+
+    initDashboard();
+    connect();
+</script>
+</body>
+</html>

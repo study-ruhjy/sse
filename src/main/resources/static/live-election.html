@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>선거 개표 - SSE</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0f172a; color: #e2e8f0;
+        }
+        .header {
+            display: flex; align-items: center; padding: 12px 20px;
+            background: #1e293b; border-bottom: 1px solid #334155;
+        }
+        .header a { color: #94a3b8; text-decoration: none; margin-right: 16px; font-size: 1.2rem; }
+        .header h1 { font-size: 1.2rem; }
+        .status { margin-left: auto; padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
+        .status-open { background: #065f46; color: #6ee7b7; }
+        .status-closed { background: #7f1d1d; color: #fca5a5; }
+
+        .container { max-width: 800px; margin: 0 auto; padding: 24px 20px; }
+
+        /* 개표율 */
+        .count-rate-section { margin-bottom: 32px; text-align: center; }
+        .count-rate-label { font-size: 0.9rem; color: #64748b; margin-bottom: 8px; }
+        .count-rate-value { font-size: 3rem; font-weight: 800; }
+        .count-rate-bar {
+            height: 8px; background: #334155; border-radius: 4px;
+            margin-top: 12px; overflow: hidden;
+        }
+        .count-rate-fill {
+            height: 100%; background: linear-gradient(90deg, #3b82f6, #8b5cf6);
+            border-radius: 4px; transition: width 0.5s;
+        }
+        .count-detail { font-size: 0.8rem; color: #64748b; margin-top: 8px; }
+
+        /* 당선 확실 배너 */
+        .winner-banner {
+            display: none; text-align: center; padding: 16px;
+            background: linear-gradient(135deg, #1a365d, #1e3a5f);
+            border: 2px solid #3b82f6; border-radius: 12px;
+            margin-bottom: 24px;
+            animation: winnePulse 1s ease infinite;
+        }
+        .winner-banner.show { display: block; }
+        @keyframes winnePulse {
+            0%, 100% { border-color: #3b82f6; }
+            50% { border-color: #60a5fa; }
+        }
+        .winner-label { font-size: 0.9rem; color: #facc15; margin-bottom: 4px; }
+        .winner-name { font-size: 2rem; font-weight: 800; color: #f8fafc; }
+
+        /* 후보 막대 그래프 */
+        .candidates { display: flex; flex-direction: column; gap: 20px; margin-bottom: 32px; }
+        .candidate {
+            background: #1e293b; border-radius: 12px; padding: 20px;
+            border: 1px solid #334155;
+        }
+        .candidate.leading { border-color: #3b82f6; }
+        .cand-header {
+            display: flex; align-items: center; justify-content: space-between;
+            margin-bottom: 12px;
+        }
+        .cand-name { font-size: 1.2rem; font-weight: 700; }
+        .cand-party {
+            font-size: 0.75rem; padding: 2px 8px; border-radius: 9999px;
+            font-weight: 600;
+        }
+        .cand-rate {
+            font-size: 2rem; font-weight: 800;
+        }
+        .cand-bar {
+            height: 32px; background: #334155; border-radius: 8px;
+            overflow: hidden; margin-bottom: 8px;
+        }
+        .cand-bar-fill {
+            height: 100%; border-radius: 8px; transition: width 0.8s ease;
+            display: flex; align-items: center; padding-left: 12px;
+            font-size: 0.8rem; font-weight: 600; color: white;
+            min-width: 2px;
+        }
+        .cand-votes { font-size: 0.85rem; color: #94a3b8; }
+
+        /* 테이블 */
+        .result-table { width: 100%; border-collapse: collapse; margin-top: 24px; }
+        .result-table th {
+            text-align: left; padding: 10px; font-size: 0.8rem;
+            color: #64748b; border-bottom: 1px solid #334155;
+        }
+        .result-table td {
+            padding: 10px; font-size: 0.9rem; border-bottom: 1px solid #1e293b;
+        }
+        .result-table th:not(:first-child),
+        .result-table td:not(:first-child) { text-align: right; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <a href="index.html">←</a>
+    <h1>🗳️ 선거 개표</h1>
+    <span id="status" class="status status-closed">CLOSED</span>
+</div>
+
+<div class="container">
+    <div class="count-rate-section">
+        <div class="count-rate-label">개표율</div>
+        <div class="count-rate-value" id="countRate">0.0%</div>
+        <div class="count-rate-bar"><div class="count-rate-fill" id="countBar" style="width:0"></div></div>
+        <div class="count-detail" id="countDetail">0 / 0 표 개표</div>
+    </div>
+
+    <div class="winner-banner" id="winnerBanner">
+        <div class="winner-label">🎉 당선 확실</div>
+        <div class="winner-name" id="winnerName"></div>
+    </div>
+
+    <div class="candidates" id="candidates"></div>
+
+    <table class="result-table">
+        <thead>
+            <tr><th>후보</th><th>소속</th><th>득표수</th><th>득표율</th></tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+    </table>
+</div>
+
+<script>
+    function update(data) {
+        // 개표율
+        document.getElementById('countRate').textContent = data.countRate.toFixed(1) + '%';
+        document.getElementById('countBar').style.width = data.countRate + '%';
+        document.getElementById('countDetail').textContent =
+            Number(data.counted).toLocaleString() + ' / ' + Number(data.totalVotes).toLocaleString() + ' 표 개표';
+
+        // 당선 확실
+        const banner = document.getElementById('winnerBanner');
+        if (data.winner) {
+            banner.classList.add('show');
+            document.getElementById('winnerName').textContent = data.winner;
+        } else {
+            banner.classList.remove('show');
+        }
+
+        // 1위 찾기
+        let maxRate = 0;
+        data.candidates.forEach(c => { if (c.rate > maxRate) maxRate = c.rate; });
+
+        // 후보 막대 그래프
+        const container = document.getElementById('candidates');
+        container.innerHTML = '';
+        data.candidates.forEach(c => {
+            const isLeading = c.rate === maxRate;
+            const div = document.createElement('div');
+            div.className = 'candidate' + (isLeading ? ' leading' : '');
+            div.innerHTML = `
+                <div class="cand-header">
+                    <div>
+                        <span class="cand-name">${c.name}</span>
+                        <span class="cand-party" style="background:${c.color}33;color:${c.color}">${c.party}</span>
+                    </div>
+                    <span class="cand-rate" style="color:${c.color}">${c.rate.toFixed(1)}%</span>
+                </div>
+                <div class="cand-bar">
+                    <div class="cand-bar-fill" style="width:${c.rate}%;background:${c.color}">${c.rate.toFixed(1)}%</div>
+                </div>
+                <div class="cand-votes">${Number(c.votes).toLocaleString()} 표</div>
+            `;
+            container.appendChild(div);
+        });
+
+        // 테이블
+        const tbody = document.getElementById('tableBody');
+        tbody.innerHTML = '';
+        data.candidates.forEach(c => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td><strong>${c.name}</strong></td>
+                <td><span style="color:${c.color}">${c.party}</span></td>
+                <td>${Number(c.votes).toLocaleString()}</td>
+                <td><strong>${c.rate.toFixed(1)}%</strong></td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    function connect() {
+        const es = new EventSource('/sse/live/election');
+        es.onopen = () => {
+            document.getElementById('status').className = 'status status-open';
+            document.getElementById('status').textContent = 'LIVE';
+        };
+        es.addEventListener('election', (e) => {
+            update(JSON.parse(e.data));
+        });
+        es.onerror = () => {
+            document.getElementById('status').className = 'status status-closed';
+            document.getElementById('status').textContent = 'CLOSED';
+        };
+    }
+
+    connect();
+</script>
+</body>
+</html>

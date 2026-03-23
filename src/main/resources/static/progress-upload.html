@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>파일 변환 진행률 - SSE</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0f172a; color: #e2e8f0;
+        }
+        .header {
+            display: flex; align-items: center; padding: 12px 20px;
+            background: #1e293b; border-bottom: 1px solid #334155;
+        }
+        .header a { color: #94a3b8; text-decoration: none; margin-right: 16px; font-size: 1.2rem; }
+        .header h1 { font-size: 1.2rem; }
+
+        .container { max-width: 600px; margin: 40px auto; padding: 0 20px; }
+
+        .file-input {
+            display: flex; gap: 8px; margin-bottom: 32px;
+        }
+        .file-input input {
+            flex: 1; padding: 12px 16px; border-radius: 8px;
+            border: 1px solid #334155; background: #1e293b; color: #e2e8f0;
+            font-size: 0.95rem;
+        }
+        .file-input input:focus { outline: none; border-color: #3b82f6; }
+        .file-input button {
+            padding: 12px 24px; border-radius: 8px; border: none;
+            background: #3b82f6; color: white; font-size: 0.95rem;
+            cursor: pointer; font-weight: 600;
+        }
+        .file-input button:hover { background: #2563eb; }
+        .file-input button:disabled { background: #475569; cursor: not-allowed; }
+
+        .progress-card {
+            display: none; background: #1e293b; border-radius: 12px;
+            padding: 24px; border: 1px solid #334155;
+        }
+        .progress-card.show { display: block; }
+
+        .file-name { font-size: 1.1rem; font-weight: 600; margin-bottom: 16px; }
+
+        /* 단계 표시 */
+        .stages {
+            display: flex; justify-content: space-between; margin-bottom: 24px;
+            position: relative;
+        }
+        .stages::before {
+            content: ''; position: absolute; top: 16px; left: 30px; right: 30px;
+            height: 2px; background: #334155;
+        }
+        .stage {
+            display: flex; flex-direction: column; align-items: center;
+            z-index: 1; min-width: 60px;
+        }
+        .stage-dot {
+            width: 34px; height: 34px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 0.8rem; margin-bottom: 6px; transition: all 0.3s;
+        }
+        .stage-dot.done { background: #22c55e; color: white; }
+        .stage-dot.active { background: #3b82f6; color: white; animation: stagePulse 1s infinite; }
+        .stage-dot.pending { background: #334155; color: #64748b; }
+        .stage-dot.failed { background: #ef4444; color: white; }
+        @keyframes stagePulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(59,130,246,0.4); }
+            50% { box-shadow: 0 0 0 8px rgba(59,130,246,0); }
+        }
+        .stage-label { font-size: 0.7rem; color: #64748b; }
+
+        /* 프로그레스 바 */
+        .progress-info {
+            display: flex; justify-content: space-between; align-items: baseline;
+            margin-bottom: 8px;
+        }
+        .progress-stage { font-size: 0.9rem; font-weight: 600; }
+        .progress-pct { font-size: 1.5rem; font-weight: 800; }
+        .progress-bar {
+            height: 12px; background: #334155; border-radius: 6px;
+            overflow: hidden; margin-bottom: 12px;
+        }
+        .progress-fill {
+            height: 100%; border-radius: 6px; transition: width 0.3s;
+            background: linear-gradient(90deg, #3b82f6, #8b5cf6);
+        }
+        .progress-fill.complete { background: linear-gradient(90deg, #22c55e, #4ade80); }
+        .progress-fill.failed { background: #ef4444; }
+
+        .progress-detail {
+            display: flex; justify-content: space-between;
+            font-size: 0.8rem; color: #64748b;
+        }
+
+        /* 완료/실패 메시지 */
+        .result-msg {
+            display: none; text-align: center; padding: 16px;
+            border-radius: 8px; margin-top: 16px; font-weight: 600;
+        }
+        .result-msg.success { display: block; background: #065f46; color: #6ee7b7; }
+        .result-msg.error { display: block; background: #7f1d1d; color: #fca5a5; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <a href="index.html">←</a>
+    <h1>📤 파일 변환 진행률</h1>
+</div>
+
+<div class="container">
+    <div class="file-input">
+        <input type="text" id="fileName" value="video.mp4" placeholder="파일명 입력">
+        <button id="startBtn" onclick="start()">변환 시작</button>
+    </div>
+
+    <div class="progress-card" id="progressCard">
+        <div class="file-name" id="fileLabel">-</div>
+
+        <div class="stages" id="stages"></div>
+
+        <div class="progress-info">
+            <span class="progress-stage" id="stageText">-</span>
+            <span class="progress-pct" id="pctText">0%</span>
+        </div>
+        <div class="progress-bar">
+            <div class="progress-fill" id="progressFill" style="width:0"></div>
+        </div>
+        <div class="progress-detail">
+            <span id="speedText">-</span>
+            <span id="etaText">-</span>
+        </div>
+
+        <div class="result-msg" id="resultMsg"></div>
+    </div>
+</div>
+
+<script>
+    const allStages = ['UPLOADING', 'VALIDATING', 'CONVERTING', 'COMPLETE'];
+    const stageLabels = { UPLOADING: '업로드', VALIDATING: '검증', CONVERTING: '변환', COMPLETE: '완료' };
+    const stageIcons = { UPLOADING: '📤', VALIDATING: '🔍', CONVERTING: '⚙️', COMPLETE: '✅' };
+    let eventSource = null;
+
+    function renderStages(currentStage, failed) {
+        const container = document.getElementById('stages');
+        container.innerHTML = '';
+        const currentIdx = allStages.indexOf(currentStage);
+
+        allStages.forEach((s, i) => {
+            const div = document.createElement('div');
+            div.className = 'stage';
+            let dotClass = 'pending';
+            if (failed && i === currentIdx) dotClass = 'failed';
+            else if (i < currentIdx || currentStage === 'COMPLETE') dotClass = 'done';
+            else if (i === currentIdx) dotClass = 'active';
+
+            div.innerHTML = `
+                <div class="stage-dot ${dotClass}">${stageIcons[s]}</div>
+                <span class="stage-label">${stageLabels[s]}</span>
+            `;
+            container.appendChild(div);
+        });
+    }
+
+    function start() {
+        const fileName = document.getElementById('fileName').value.trim() || 'video.mp4';
+        document.getElementById('fileLabel').textContent = fileName;
+        document.getElementById('progressCard').classList.add('show');
+        document.getElementById('resultMsg').className = 'result-msg';
+        document.getElementById('startBtn').disabled = true;
+
+        if (eventSource) eventSource.close();
+
+        eventSource = new EventSource('/sse/progress/upload?fileName=' + encodeURIComponent(fileName));
+
+        eventSource.addEventListener('upload', (e) => {
+            const data = JSON.parse(e.data);
+
+            renderStages(data.stage, data.status === 'FAILED');
+
+            document.getElementById('stageText').textContent = data.stageText;
+            document.getElementById('pctText').textContent = data.percent + '%';
+
+            const fill = document.getElementById('progressFill');
+            fill.style.width = data.percent + '%';
+            fill.className = 'progress-fill';
+            if (data.status === 'COMPLETE') fill.classList.add('complete');
+            if (data.status === 'FAILED') fill.classList.add('failed');
+
+            document.getElementById('speedText').textContent = data.speed;
+            document.getElementById('etaText').textContent =
+                data.estimatedSeconds > 0 ? '남은 시간: ~' + data.estimatedSeconds + '초' : '';
+
+            const msg = document.getElementById('resultMsg');
+            if (data.status === 'COMPLETE') {
+                msg.className = 'result-msg success';
+                msg.textContent = '✅ 변환이 완료되었습니다!';
+                document.getElementById('startBtn').disabled = false;
+            } else if (data.status === 'FAILED') {
+                msg.className = 'result-msg error';
+                msg.textContent = '❌ 변환 중 오류가 발생했습니다';
+                document.getElementById('startBtn').disabled = false;
+            }
+        });
+
+        eventSource.onerror = () => {
+            document.getElementById('startBtn').disabled = false;
+        };
+    }
+</script>
+</body>
+</html>

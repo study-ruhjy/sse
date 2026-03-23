@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>배달 추적 - SSE</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0f172a; color: #e2e8f0;
+            height: 100vh; display: flex; flex-direction: column;
+        }
+        .header {
+            display: flex; align-items: center; padding: 12px 20px;
+            background: #1e293b; border-bottom: 1px solid #334155;
+        }
+        .header a { color: #94a3b8; text-decoration: none; margin-right: 16px; font-size: 1.2rem; }
+        .header h1 { font-size: 1.2rem; }
+        .status { margin-left: auto; padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
+        .status-open { background: #065f46; color: #6ee7b7; }
+        .status-closed { background: #7f1d1d; color: #fca5a5; }
+
+        .main {
+            flex: 1; display: flex; overflow: hidden;
+        }
+        @media (max-width: 768px) {
+            .main { flex-direction: column; }
+        }
+
+        #map { flex: 1; min-height: 300px; }
+
+        .info-panel {
+            width: 320px; background: #1e293b;
+            border-left: 1px solid #334155; padding: 20px;
+            overflow-y: auto;
+        }
+        @media (max-width: 768px) {
+            .info-panel { width: 100%; border-left: none; border-top: 1px solid #334155; }
+        }
+
+        .order-id { font-size: 0.8rem; color: #64748b; margin-bottom: 12px; }
+
+        .delivery-status {
+            font-size: 1.3rem; font-weight: 700; margin-bottom: 4px;
+        }
+        .status-ACCEPTED { color: #94a3b8; }
+        .status-PICKED_UP { color: #f59e0b; }
+        .status-DELIVERING { color: #3b82f6; }
+        .status-DELIVERED { color: #4ade80; }
+
+        .rider-info { color: #94a3b8; font-size: 0.85rem; margin-bottom: 4px; }
+        .eta { font-size: 1.1rem; font-weight: 600; color: #f59e0b; margin-bottom: 20px; }
+
+        .timeline-section { margin-top: 20px; }
+        .timeline-title {
+            font-size: 0.85rem; color: #64748b; margin-bottom: 12px;
+            padding-bottom: 8px; border-bottom: 1px solid #334155;
+        }
+        .tl-item {
+            display: flex; align-items: center; gap: 12px;
+            padding: 8px 0;
+        }
+        .tl-dot {
+            width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;
+        }
+        .tl-dot.active { background: #4ade80; }
+        .tl-dot.inactive { background: #334155; }
+        .tl-text { font-size: 0.85rem; }
+        .tl-time { font-size: 0.75rem; color: #64748b; margin-left: auto; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <a href="index.html">←</a>
+    <h1>🛵 배달 추적</h1>
+    <span id="status" class="status status-closed">CLOSED</span>
+</div>
+
+<div class="main">
+    <div id="map"></div>
+    <div class="info-panel">
+        <div class="order-id" id="orderId">-</div>
+        <div class="delivery-status" id="deliveryStatus">대기 중</div>
+        <div class="rider-info" id="riderInfo"></div>
+        <div class="eta" id="eta"></div>
+
+        <div class="timeline-section">
+            <div class="timeline-title">배달 상태</div>
+            <div id="timeline"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const statusLabels = {
+        ACCEPTED: '주문 접수',
+        PICKED_UP: '픽업 완료',
+        DELIVERING: '배달 중',
+        DELIVERED: '배달 완료',
+    };
+    const allStatuses = ['ACCEPTED', 'PICKED_UP', 'DELIVERING', 'DELIVERED'];
+
+    // 지도 초기화
+    const map = L.map('map').setView([37.565, 126.978], 15);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap'
+    }).addTo(map);
+
+    let riderMarker = null;
+    let restaurantMarker = null;
+    let destMarker = null;
+    let routeLine = null;
+
+    function update(data) {
+        document.getElementById('orderId').textContent = data.orderId;
+
+        const statusEl = document.getElementById('deliveryStatus');
+        statusEl.textContent = statusLabels[data.status] || data.status;
+        statusEl.className = 'delivery-status status-' + data.status;
+
+        document.getElementById('riderInfo').textContent = '라이더: ' + data.rider;
+        document.getElementById('eta').textContent =
+            data.status === 'DELIVERED' ? '배달 완료!' : '예상 도착: 약 ' + data.estimatedMinutes + '분';
+
+        // 지도 마커
+        if (!restaurantMarker) {
+            restaurantMarker = L.marker([data.restaurantLat, data.restaurantLng], {
+                icon: L.divIcon({ html: '🏪', className: '', iconSize: [30, 30], iconAnchor: [15, 15] })
+            }).addTo(map).bindTooltip('음식점');
+
+            destMarker = L.marker([data.destinationLat, data.destinationLng], {
+                icon: L.divIcon({ html: '🏠', className: '', iconSize: [30, 30], iconAnchor: [15, 15] })
+            }).addTo(map).bindTooltip('목적지');
+        }
+
+        // 라이더 마커
+        if (!riderMarker) {
+            riderMarker = L.marker([data.currentLat, data.currentLng], {
+                icon: L.divIcon({ html: '🛵', className: '', iconSize: [30, 30], iconAnchor: [15, 15] })
+            }).addTo(map);
+        } else {
+            riderMarker.setLatLng([data.currentLat, data.currentLng]);
+        }
+
+        // 경로선
+        if (data.route && data.route.length > 1) {
+            const latlngs = data.route.map(p => [p.lat, p.lng]);
+            if (routeLine) {
+                routeLine.setLatLngs(latlngs);
+            } else {
+                routeLine = L.polyline(latlngs, { color: '#3b82f6', weight: 4, opacity: 0.7 }).addTo(map);
+            }
+        }
+
+        // 타임라인
+        const timeline = document.getElementById('timeline');
+        timeline.innerHTML = '';
+        const historyMap = {};
+        (data.statusHistory || []).forEach(h => { historyMap[h.status] = h.time; });
+
+        allStatuses.forEach(s => {
+            const done = !!historyMap[s];
+            const item = document.createElement('div');
+            item.className = 'tl-item';
+            item.innerHTML = `
+                <div class="tl-dot ${done ? 'active' : 'inactive'}"></div>
+                <span class="tl-text">${statusLabels[s]}</span>
+                <span class="tl-time">${historyMap[s] || '-'}</span>
+            `;
+            timeline.appendChild(item);
+        });
+    }
+
+    function connect() {
+        const es = new EventSource('/sse/live/delivery');
+        es.onopen = () => {
+            document.getElementById('status').className = 'status status-open';
+            document.getElementById('status').textContent = 'LIVE';
+        };
+        es.addEventListener('delivery', (e) => {
+            update(JSON.parse(e.data));
+        });
+        es.onerror = () => {
+            document.getElementById('status').className = 'status status-closed';
+            document.getElementById('status').textContent = 'CLOSED';
+        };
+    }
+
+    connect();
+</script>
+</body>
+</html>

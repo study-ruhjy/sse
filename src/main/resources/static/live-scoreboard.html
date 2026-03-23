@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>스포츠 중계 - SSE</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0f172a; color: #e2e8f0;
+        }
+        .header {
+            display: flex; align-items: center; padding: 12px 20px;
+            background: #1e293b; border-bottom: 1px solid #334155;
+        }
+        .header a { color: #94a3b8; text-decoration: none; margin-right: 16px; font-size: 1.2rem; }
+        .header h1 { font-size: 1.2rem; }
+        .status { margin-left: auto; padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
+        .status-open { background: #065f46; color: #6ee7b7; }
+        .status-closed { background: #7f1d1d; color: #fca5a5; }
+
+        .scoreboard {
+            max-width: 600px; margin: 40px auto;
+            background: linear-gradient(135deg, #1a365d, #1e293b);
+            border-radius: 16px; padding: 40px; text-align: center;
+            border: 1px solid #334155;
+        }
+        .match-info { font-size: 0.8rem; color: #64748b; margin-bottom: 8px; }
+        .match-time {
+            font-size: 1.2rem; font-weight: 700; color: #4ade80;
+            margin-bottom: 24px;
+        }
+        .match-time.ht { color: #facc15; }
+        .match-time.ft { color: #f87171; }
+
+        .teams {
+            display: flex; align-items: center; justify-content: center; gap: 40px;
+        }
+        .team { text-align: center; min-width: 120px; }
+        .team-name { font-size: 1.3rem; font-weight: 600; margin-bottom: 8px; }
+        .team-crest { font-size: 3rem; margin-bottom: 8px; }
+        .score {
+            font-size: 4rem; font-weight: 800; min-width: 60px;
+            transition: transform 0.3s;
+        }
+        .score.flash {
+            animation: scoreFlash 0.5s ease 3;
+        }
+        @keyframes scoreFlash {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.2; }
+        }
+        .vs { font-size: 1.5rem; color: #475569; font-weight: 300; }
+
+        .timeline-container {
+            max-width: 600px; margin: 24px auto; padding: 0 20px;
+        }
+        .timeline-title {
+            font-size: 0.9rem; color: #64748b; margin-bottom: 12px;
+            padding-bottom: 8px; border-bottom: 1px solid #1e293b;
+        }
+        .timeline { list-style: none; }
+        .timeline-item {
+            display: flex; align-items: center; gap: 12px;
+            padding: 8px 0; border-bottom: 1px solid #1e293b;
+            animation: fadeIn 0.3s ease;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateX(-10px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+        .event-minute {
+            font-size: 0.8rem; color: #64748b; min-width: 40px;
+            text-align: right; font-weight: 600;
+        }
+        .event-icon { font-size: 1.2rem; }
+        .event-detail { font-size: 0.85rem; }
+        .event-team { color: #64748b; font-size: 0.75rem; }
+
+        .home-event { color: #60a5fa; }
+        .away-event { color: #f87171; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <a href="index.html">←</a>
+    <h1>⚽ 스포츠 중계</h1>
+    <span id="status" class="status status-closed">CLOSED</span>
+</div>
+
+<div class="scoreboard">
+    <div class="match-info">프리미어리그 2025-26 시즌</div>
+    <div class="match-time" id="matchTime">0'</div>
+    <div class="teams">
+        <div class="team">
+            <div class="team-crest">🐓</div>
+            <div class="team-name">토트넘</div>
+        </div>
+        <div>
+            <div class="score" id="homeScore">0</div>
+        </div>
+        <div class="vs">-</div>
+        <div>
+            <div class="score" id="awayScore">0</div>
+        </div>
+        <div class="team">
+            <div class="team-crest">🔴</div>
+            <div class="team-name">아스널</div>
+        </div>
+    </div>
+</div>
+
+<div class="timeline-container">
+    <div class="timeline-title">경기 이벤트</div>
+    <ul class="timeline" id="timeline"></ul>
+</div>
+
+<script>
+    const eventIcons = {
+        GOAL: '⚽',
+        YELLOW_CARD: '🟨',
+        RED_CARD: '🟥',
+        SUBSTITUTION: '🔄',
+        HALF_TIME: '⏸️',
+        FULL_TIME: '🏁',
+    };
+    const eventLabels = {
+        GOAL: '골',
+        YELLOW_CARD: '옐로카드',
+        RED_CARD: '레드카드',
+        SUBSTITUTION: '교체',
+        HALF_TIME: '하프타임',
+        FULL_TIME: '경기 종료',
+    };
+
+    let renderedEvents = 0;
+
+    function update(data) {
+        // 스코어
+        const hs = document.getElementById('homeScore');
+        const as = document.getElementById('awayScore');
+        const prevHome = hs.textContent;
+        const prevAway = as.textContent;
+        hs.textContent = data.homeScore;
+        as.textContent = data.awayScore;
+
+        if (prevHome !== String(data.homeScore)) {
+            hs.classList.add('flash');
+            setTimeout(() => hs.classList.remove('flash'), 1500);
+        }
+        if (prevAway !== String(data.awayScore)) {
+            as.classList.add('flash');
+            setTimeout(() => as.classList.remove('flash'), 1500);
+        }
+
+        // 경기 시간
+        const timeEl = document.getElementById('matchTime');
+        timeEl.className = 'match-time';
+        if (data.half === 'HT') {
+            timeEl.textContent = 'HALF TIME';
+            timeEl.classList.add('ht');
+        } else if (data.half === 'FT') {
+            timeEl.textContent = 'FULL TIME';
+            timeEl.classList.add('ft');
+        } else {
+            timeEl.textContent = data.minute + "'";
+        }
+
+        // 이벤트 타임라인
+        if (data.events && data.events.length > renderedEvents) {
+            const timeline = document.getElementById('timeline');
+            for (let i = renderedEvents; i < data.events.length; i++) {
+                const evt = data.events[i];
+                const li = document.createElement('li');
+                li.className = 'timeline-item';
+                const teamClass = evt.team === 'HOME' ? 'home-event' : evt.team === 'AWAY' ? 'away-event' : '';
+                const teamLabel = evt.team === 'HOME' ? '토트넘' : evt.team === 'AWAY' ? '아스널' : '';
+                li.innerHTML = `
+                    <span class="event-minute">${evt.minute}'</span>
+                    <span class="event-icon">${eventIcons[evt.type] || '📌'}</span>
+                    <span class="event-detail ${teamClass}">
+                        ${eventLabels[evt.type] || evt.type}
+                        ${evt.player ? ' - ' + evt.player : ''}
+                        ${teamLabel ? '<span class="event-team"> (' + teamLabel + ')</span>' : ''}
+                    </span>
+                `;
+                timeline.insertBefore(li, timeline.firstChild);
+            }
+            renderedEvents = data.events.length;
+        }
+    }
+
+    function connect() {
+        const es = new EventSource('/sse/live/scoreboard');
+        es.onopen = () => {
+            document.getElementById('status').className = 'status status-open';
+            document.getElementById('status').textContent = 'LIVE';
+        };
+        es.addEventListener('scoreboard', (e) => {
+            update(JSON.parse(e.data));
+        });
+        es.onerror = () => {
+            document.getElementById('status').className = 'status status-closed';
+            document.getElementById('status').textContent = 'CLOSED';
+        };
+    }
+
+    connect();
+</script>
+</body>
+</html>

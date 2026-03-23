@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SSE 실습 예제</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+            min-height: 100vh;
+            padding: 40px 20px;
+        }
+        .container { max-width: 1200px; margin: 0 auto; }
+        h1 {
+            text-align: center;
+            font-size: 2.2rem;
+            margin-bottom: 8px;
+            color: #f8fafc;
+        }
+        .subtitle {
+            text-align: center;
+            color: #94a3b8;
+            margin-bottom: 48px;
+            font-size: 1rem;
+        }
+        .section { margin-bottom: 48px; }
+        .section-title {
+            font-size: 1.3rem;
+            color: #94a3b8;
+            margin-bottom: 16px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #1e293b;
+        }
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 16px;
+        }
+        .card {
+            background: #1e293b;
+            border-radius: 12px;
+            padding: 24px;
+            text-decoration: none;
+            color: inherit;
+            transition: transform 0.15s, background 0.15s;
+            border: 1px solid #334155;
+            cursor: pointer;
+        }
+        .card:hover {
+            transform: translateY(-4px);
+            background: #334155;
+            border-color: #475569;
+        }
+        .card-icon {
+            font-size: 2rem;
+            margin-bottom: 12px;
+        }
+        .card-title {
+            font-size: 1.1rem;
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: #f1f5f9;
+        }
+        .card-desc {
+            font-size: 0.85rem;
+            color: #94a3b8;
+            line-height: 1.5;
+        }
+        .badge {
+            display: inline-block;
+            font-size: 0.7rem;
+            padding: 2px 8px;
+            border-radius: 9999px;
+            margin-top: 12px;
+            font-weight: 500;
+        }
+        .badge-done { background: #065f46; color: #6ee7b7; }
+        .badge-new { background: #1e3a5f; color: #7dd3fc; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>SSE 실습 예제</h1>
+    <p class="subtitle">Server-Sent Events의 다양한 실제 사용 사례를 직접 구현해보자</p>
+
+    <!-- 기존 Phase -->
+    <div class="section">
+        <h2 class="section-title">기존 실습</h2>
+        <div class="cards">
+            <a class="card" href="phase1.html">
+                <div class="card-icon">⏱️</div>
+                <div class="card-title">Clock / Counter</div>
+                <div class="card-desc">1초마다 현재 시각과 카운터를 전송하는 SSE 기본 예제</div>
+                <span class="badge badge-done">Phase 1</span>
+            </a>
+        </div>
+    </div>
+
+    <!-- 실시간 데이터 모니터링 -->
+    <div class="section">
+        <h2 class="section-title">실시간 데이터 모니터링</h2>
+        <div class="cards">
+            <a class="card" href="monitoring-stock.html">
+                <div class="card-icon">📈</div>
+                <div class="card-title">주식/코인 시세</div>
+                <div class="card-desc">종목별 실시간 가격 변동 + TradingView 캔들스틱 차트</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+            <a class="card" href="monitoring-dashboard.html">
+                <div class="card-icon">🖥️</div>
+                <div class="card-title">서버 모니터링 대시보드</div>
+                <div class="card-desc">CPU, 메모리, 네트워크 실시간 그래프 (Grafana 스타일)</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+            <a class="card" href="monitoring-logviewer.html">
+                <div class="card-icon">📋</div>
+                <div class="card-title">로그 뷰어</div>
+                <div class="card-desc">터미널 스타일 실시간 로그 스트리밍 + 레벨별 필터</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+            <a class="card" href="monitoring-iot.html">
+                <div class="card-icon">🌡️</div>
+                <div class="card-title">IoT 센서 데이터</div>
+                <div class="card-desc">온도/습도 센서 실시간 모니터링 + 임계값 경고</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+        </div>
+    </div>
+
+    <!-- 라이브 업데이트 -->
+    <div class="section">
+        <h2 class="section-title">라이브 업데이트</h2>
+        <div class="cards">
+            <a class="card" href="live-scoreboard.html">
+                <div class="card-icon">⚽</div>
+                <div class="card-title">스포츠 중계</div>
+                <div class="card-desc">축구 실시간 스코어보드 + 이벤트 타임라인</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+            <a class="card" href="live-election.html">
+                <div class="card-icon">🗳️</div>
+                <div class="card-title">선거 개표</div>
+                <div class="card-desc">후보별 득표수 실시간 갱신 + 개표율 프로그레스</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+            <a class="card" href="live-auction.html">
+                <div class="card-icon">🔨</div>
+                <div class="card-title">경매</div>
+                <div class="card-desc">실시간 입찰 + 카운트다운 타이머</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+            <a class="card" href="live-delivery.html">
+                <div class="card-icon">🛵</div>
+                <div class="card-title">배달 추적</div>
+                <div class="card-desc">지도 위 라이더 실시간 위치 추적</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+        </div>
+    </div>
+
+    <!-- 실시간 알림/피드 -->
+    <div class="section">
+        <h2 class="section-title">실시간 알림/피드</h2>
+        <div class="cards">
+            <a class="card" href="notification-github.html">
+                <div class="card-icon">🔀</div>
+                <div class="card-title">GitHub 알림</div>
+                <div class="card-desc">PR 리뷰, CI 상태 등 GitHub 스타일 알림</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+            <a class="card" href="notification-slack.html">
+                <div class="card-icon">💬</div>
+                <div class="card-title">Slack 알림</div>
+                <div class="card-desc">채널별 메시지 + 읽지 않은 알림 배지</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+            <a class="card" href="notification-order.html">
+                <div class="card-icon">📦</div>
+                <div class="card-title">쇼핑몰 주문 상태</div>
+                <div class="card-desc">주문접수 → 준비중 → 배송중 → 배송완료 상태 추적</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+            <a class="card" href="notification-sns.html">
+                <div class="card-icon">❤️</div>
+                <div class="card-title">SNS 알림</div>
+                <div class="card-desc">좋아요, 댓글, 팔로우 실시간 알림 피드</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+        </div>
+    </div>
+
+    <!-- AI/LLM 스트리밍 -->
+    <div class="section">
+        <h2 class="section-title">AI/LLM 스트리밍</h2>
+        <div class="cards">
+            <a class="card" href="ai-streaming.html">
+                <div class="card-icon">🤖</div>
+                <div class="card-title">ChatGPT식 스트리밍</div>
+                <div class="card-desc">AI 응답이 한 글자씩 나타나는 타이핑 효과</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+        </div>
+    </div>
+
+    <!-- 진행 상황 표시 -->
+    <div class="section">
+        <h2 class="section-title">진행 상황 표시</h2>
+        <div class="cards">
+            <a class="card" href="progress-upload.html">
+                <div class="card-icon">📤</div>
+                <div class="card-title">파일 변환 진행률</div>
+                <div class="card-desc">업로드 → 검증 → 변환 → 완료 단계별 프로그레스</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+            <a class="card" href="progress-batch.html">
+                <div class="card-icon">⚙️</div>
+                <div class="card-title">배치 작업</div>
+                <div class="card-desc">대량 데이터 처리 진행률 + 성공/실패 카운트</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+            <a class="card" href="progress-deploy.html">
+                <div class="card-icon">🚀</div>
+                <div class="card-title">배포 파이프라인</div>
+                <div class="card-desc">빌드 → 테스트 → 배포 → 헬스체크 파이프라인</div>
+                <span class="badge badge-new">NEW</span>
+            </a>
+        </div>
+    </div>
+</div>
+</body>
+</html>
